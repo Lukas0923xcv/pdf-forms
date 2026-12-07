@@ -2,7 +2,9 @@
 
 Eine Webanwendung zum Ausfüllen von PDF-Formularen. Man lädt ein PDF hoch, die Anwendung zeigt dessen Felder als Webformular und gibt das ausgefüllte PDF zurück. Das Original bleibt erhalten: gleiche Seiten, gleiches Seitenformat, gleiche Schriften und Vektorgrafik. Keine Seite wird in ein Bild umgewandelt.
 
-Die Anwendung läuft auf dem eigenen Server. Sie braucht keinen Cloud-Dienst und keine KI-Schnittstelle, es entstehen keine laufenden Kosten.
+Die Anwendung läuft auf dem eigenen Server und ist ohne Anmeldung für alle nutzbar. Sie braucht keinen Cloud-Dienst und keine KI-Schnittstelle, es entstehen keine laufenden Kosten. Impressum, Datenschutzerklärung, Nutzungsbedingungen und eine Seite mit Quellcode und Lizenzen gehören dazu.
+
+Lizenz: GNU Affero General Public License, Version 3 oder neuer (`LICENSE`). Die Anwendung verwendet PyMuPDF, das unter derselben Lizenz steht.
 
 ## Was die Anwendung mit welchem PDF macht
 
@@ -20,6 +22,8 @@ Die Art wird pro Seite bestimmt.
 2. Felder prüfen: Die Seiten erscheinen mit einem Rahmen um jedes Feld. Rahmen lassen sich verschieben, in der Grösse ändern, löschen und neu aufziehen. Bezeichnung und Typ (Text, mehrzeilig, Datum, Kästchen, Auswahl) lassen sich ändern. Bei PDFs, die nur Formularfelder haben, entfällt der Schritt. Er bleibt über den Knopf «Felder prüfen» im Formular erreichbar.
 3. Ausfüllen: Die Felder stehen als Webformular in Lesereihenfolge, nach Seiten gruppiert. Pflichtfelder sind markiert und werden vor dem Absenden geprüft.
 4. PDF erstellen: Das ausgefüllte PDF wird als `<Name>_ausgefuellt.pdf` heruntergeladen.
+
+Oben rechts löscht «Dateien löschen» alle Dateien der eigenen Sitzung auf dem Server. Auf der Startseite stehen zwei Beispiel-PDFs zum Ausprobieren, eines mit und eines ohne Formularfelder. Sie entstehen mit `python scripts/make_samples.py`.
 
 ## Installation auf Debian 13 (LXC)
 
@@ -39,20 +43,20 @@ git clone https://github.com/Lukas0923xcv/pdf-forms.git
 cd pdf-forms && bash deploy/install.sh
 ```
 
-Das Skript fragt nach dem Anmeldepasswort (mindestens 8 Zeichen) und nach einer Domain für HTTPS. Die Domain kann leer bleiben. Danach macht es Folgendes:
+Das Skript fragt nach Name, Postadresse und E-Mail des Betreibers und nach einer Domain für HTTPS. Die Angaben zum Betreiber erscheinen öffentlich in Impressum, Datenschutzerklärung und Nutzungsbedingungen. Die Domain kann leer bleiben. Danach macht es Folgendes:
 
 1. Es installiert `python3`, `python3-venv` und `ca-certificates`, mit Domain zusätzlich `caddy`.
 2. Es legt den Systembenutzer `pdf-forms` an. Der Dienst läuft unter diesem Benutzer und hat keine Root-Rechte.
-3. Es kopiert das Programm nach `/opt/pdf-forms/app` und installiert die Python-Pakete nach `/opt/pdf-forms/venv`.
+3. Es kopiert das Programm samt Lizenz, README, Installer und Tests nach `/opt/pdf-forms/app` und installiert die Python-Pakete nach `/opt/pdf-forms/venv`. Aus diesem Ordner baut die Seite den Quellcode, den sie zum Herunterladen anbietet.
 4. Es schreibt `/etc/pdf-forms/config.json` (lesbar nur für root und den Dienst) und legt den Arbeitsordner `/var/lib/pdf-forms` an.
 5. Es richtet den systemd-Dienst `pdf-forms` ein, startet ihn und prüft, ob die Anwendung antwortet.
 
 Am Ende zeigt das Skript die Adresse an. Ohne Domain ist das `http://<IP des Containers>:8000`.
 
-Ohne Rückfragen läuft die Installation, wenn das Passwort als Umgebungsvariable mitkommt:
+Ohne Rückfragen läuft die Installation, wenn die Angaben als Umgebungsvariablen mitkommen:
 
 ```bash
-PDF_FORMS_PASSWORD='ein langes Passwort' bash deploy/install.sh --domain formulare.example.org
+PDF_FORMS_OPERATOR_NAME='Vorname Nachname' PDF_FORMS_OPERATOR_ADDRESS='Strasse 1, 8000 Ort' PDF_FORMS_OPERATOR_EMAIL='kontakt@example.org' bash deploy/install.sh --domain formulare.example.org
 ```
 
 ### Aktualisieren
@@ -61,19 +65,17 @@ PDF_FORMS_PASSWORD='ein langes Passwort' bash deploy/install.sh --domain formula
 cd pdf-forms && git pull && bash deploy/install.sh
 ```
 
-Das Skript fragt beim zweiten Lauf nichts mehr. Passwort und Einstellungen bleiben, der Dienst startet neu. Beim Neustart werden alle Sitzungen beendet und alle hochgeladenen PDFs gelöscht.
+Das Skript fragt beim zweiten Lauf nichts mehr. Die Einstellungen bleiben, der Dienst startet neu. Beim Neustart werden alle Sitzungen beendet und alle hochgeladenen PDFs gelöscht. Fehlen die Angaben zum Betreiber (bei einer Installation aus der Zeit mit Passwort), fragt das Skript danach. Ein früher gesetztes Passwort wird nicht mehr verwendet und verschwindet aus der Konfiguration, sobald `pdf-forms configure` dort etwas ändert.
 
-### Passwort ändern
+### Angaben zum Betreiber ändern
 
 ```bash
-pdf-forms set-password
+pdf-forms configure --operator-name 'Vorname Nachname' --operator-address 'Strasse 1, 8000 Ort' --operator-email 'kontakt@example.org'
 ```
 
 ```bash
 systemctl restart pdf-forms
 ```
-
-Es gibt ein einziges Passwort für alle, keine Benutzerkonten. Nach fünf falschen Eingaben von derselben Adresse ist die Anmeldung für diese Adresse fünf Minuten gesperrt.
 
 ### Betrieb
 
@@ -86,7 +88,7 @@ Es gibt ein einziges Passwort für alle, keine Benutzerkonten. Nach fünf falsch
 
 ## HTTPS
 
-Ohne HTTPS geht das Passwort unverschlüsselt über das Netz, und jeder im selben Netz kann die PDFs mitlesen. Das ist nur in einem Netz vertretbar, dem man vertraut. Für HTTPS gibt es zwei Wege.
+Ohne HTTPS gehen PDFs und Eingaben unverschlüsselt über das Netz, und jeder auf dem Weg kann sie mitlesen. Für eine Seite im Internet kommt das nicht in Frage. Für HTTPS gibt es zwei Wege.
 
 ### Caddy im selben Container
 
@@ -96,7 +98,7 @@ Die Unit von Caddy aus dem Debian-Paket verwendet Mount-Namespaces. Startet Cadd
 
 ### Eigener Reverse Proxy auf einem anderen Rechner
 
-Die Installation ohne Domain lässt die Anwendung auf Port 8000 lauschen. Damit Cookies nur über HTTPS gehen und die Anmeldesperre die Adresse des Besuchers sieht statt die des Proxy:
+Die Installation ohne Domain lässt die Anwendung auf Port 8000 lauschen. Damit Cookies nur über HTTPS gehen und die Grenze pro Adresse die Adresse des Besuchers sieht statt die des Proxy:
 
 ```bash
 pdf-forms configure --https yes --trusted-proxy 192.168.1.10
@@ -106,7 +108,7 @@ pdf-forms configure --https yes --trusted-proxy 192.168.1.10
 systemctl restart pdf-forms
 ```
 
-`192.168.1.10` steht für die Adresse, von der aus der Proxy die Anwendung anspricht. Der Proxy muss `X-Forwarded-For` und `X-Forwarded-Proto` setzen und Uploads bis 51 MB durchlassen. Für nginx:
+`192.168.1.10` steht für die Adresse, von der aus der Proxy die Anwendung anspricht. Der Proxy muss `X-Forwarded-For` und `X-Forwarded-Proto` setzen und Uploads bis 51 MB durchlassen. Im Nginx Proxy Manager steht dafür bei «Scheme» `http`, auch wenn die Seite selbst über HTTPS läuft. Für nginx:
 
 ```nginx
 location / {
@@ -119,11 +121,27 @@ location / {
 }
 ```
 
-Mit `https yes` funktioniert die Anmeldung nur noch über den Proxy. Ein direkter Aufruf von `http://<IP>:8000` endet mit «Die Sitzung ist nicht mehr gültig», weil der Browser das Cookie über HTTP nicht zurückschickt.
+Mit `https yes` funktioniert die Seite nur noch über den Proxy. Ein direkter Aufruf von `http://<IP>:8000` endet beim Hochladen mit «Die Sitzung ist abgelaufen», weil der Browser das Cookie über HTTP nicht zurückschickt.
+
+### Cloudflare vor dem eigenen Proxy
+
+Läuft die Seite zusätzlich über Cloudflare (orange Wolke im DNS), stehen zwei Proxys hintereinander. Dann gehören zwei Einstellungen dazu:
+
+```bash
+pdf-forms configure --trusted-proxy-count 2 --cloudflare yes
+```
+
+```bash
+systemctl restart pdf-forms
+```
+
+`--trusted-proxy-count 2` lässt die Anwendung die Adresse des Besuchers aus `X-Forwarded-For` lesen. Mit dem Standardwert 1 sähe sie die Adresse eines Cloudflare-Servers, und alle Besucher, die über denselben Cloudflare-Server kommen, teilten sich die Grenze pro Adresse. Wer den eigenen Proxy unter Umgehung von Cloudflare direkt anspricht, kann mit diesem Wert eine falsche Adresse angeben und so die Grenze pro Adresse umgehen. Die Grenze für alle Besucher zusammen gilt trotzdem.
+
+`--cloudflare yes` nimmt Cloudflare in die Datenschutzerklärung auf. Cloudflare entschlüsselt den Verkehr und sieht hochgeladene PDFs und Eingaben im Klartext. Wer das nicht will, stellt den DNS-Eintrag auf «DNS only» (graue Wolke) und `--cloudflare no`.
 
 ## Einstellungen
 
-Die Datei `/etc/pdf-forms/config.json` enthält den Hash des Passworts und den Schlüssel für die Sitzungs-Cookies. Sie gehört nicht in ein Backup, das andere lesen können, und nicht in ein Repository.
+Die Datei `/etc/pdf-forms/config.json` enthält den Schlüssel für die Sitzungs-Cookies. Sie gehört nicht in ein Backup, das andere lesen können, und nicht in ein Repository.
 
 | Schlüssel | Standard | Bedeutung |
 |---|---|---|
@@ -132,11 +150,16 @@ Die Datei `/etc/pdf-forms/config.json` enthält den Hash des Passworts und den S
 | `port` | `8000` | Port des Servers. Ports unter 1024 kann der Dienst nicht öffnen. |
 | `https` | `false`, mit Caddy `true` | Cookies nur über HTTPS |
 | `trusted_proxy` | leer, mit Caddy `127.0.0.1` | Adresse des Reverse Proxy, dessen `X-Forwarded-*`-Angaben gelten |
+| `trusted_proxy_count` | `1` | Proxys hintereinander, `2` für Cloudflare vor dem eigenen Proxy |
 | `max_upload_mb` | `50` | grösste Datei in MB |
 | `max_pages` | `100` | grösste Seitenzahl |
 | `session_minutes` | `60` | Minuten ohne Aktivität, nach denen Sitzung und Dateien gelöscht werden |
+| `limit_per_hour` | `60` | Uploads und erstellte PDFs pro IP-Adresse und Stunde |
+| `max_documents` | `30` | PDFs, die alle Besucher zusammen gleichzeitig auf dem Server haben dürfen |
+| `operator_name`, `operator_address`, `operator_email` | leer | Betreiber für Impressum und Datenschutzerklärung. Ohne diese Angaben startet der Dienst nicht. |
+| `cloudflare` | `false` | Cloudflare in der Datenschutzerklärung nennen |
 
-`work_dir`, `host`, `port`, `https` und `trusted_proxy` lassen sich mit `pdf-forms configure` setzen (`pdf-forms configure --help` zeigt die Optionen), die übrigen Werte direkt in der Datei. Jede Änderung gilt nach `systemctl restart pdf-forms`. Wer den Port ändert und Caddy verwendet, passt ihn auch in `/etc/caddy/Caddyfile` an.
+`work_dir`, `host`, `port`, `https`, `trusted_proxy`, `trusted_proxy_count`, die Angaben zum Betreiber und `cloudflare` lassen sich mit `pdf-forms configure` setzen (`pdf-forms configure --help` zeigt die Optionen), die übrigen Werte direkt in der Datei. Jede Änderung gilt nach `systemctl restart pdf-forms`. Wer den Port ändert und Caddy verwendet, passt ihn auch in `/etc/caddy/Caddyfile` an.
 
 ## Grenzen
 
@@ -149,6 +172,7 @@ Die Datei `/etc/pdf-forms/config.json` enthält den Hash des Passworts und den S
 - Reine XFA-Formulare (ohne AcroForm-Felder) werden abgelehnt.
 - PDFs, die sich nur mit Passwort öffnen lassen oder deren Berechtigungen das Ausfüllen verbieten, werden abgelehnt. Bei allen anderen verschlüsselten PDFs bleibt die Verschlüsselung erhalten.
 - Höchstens 50 MB und 100 Seiten pro PDF, höchstens 5 PDFs gleichzeitig pro Sitzung.
+- Pro IP-Adresse höchstens 60 Uploads und erstellte PDFs pro Stunde (`limit_per_hour`). Ein Upload, der kein PDF ist, zählt mit, ein Ausfüllversuch mit Fehlern im Formular nicht. Alle Besucher zusammen haben höchstens 30 PDFs gleichzeitig auf dem Server (`max_documents`). Ist das erreicht oder sind auf der Platte weniger als 512 MB frei, lehnt die Seite neue Uploads ab, bis Platz frei wird.
 - Die Oberfläche ist für Bildschirme ab 1280 Pixel Breite gebaut.
 - Geprüft ist die Ausgabe mit MuPDF (Darstellung und erneutes Einlesen der Werte). Mit Adobe Acrobat wurde nicht getestet.
 
@@ -156,13 +180,25 @@ Die Datei `/etc/pdf-forms/config.json` enthält den Hash des Passworts und den S
 
 Hochgeladene und erzeugte PDFs liegen nur im Arbeitsordner `/var/lib/pdf-forms`, den ausser root nur der Dienst lesen kann. Sie werden gelöscht
 
-- beim Abmelden,
+- mit «Dateien löschen», für das jeweilige PDF auch mit «Neues PDF»,
 - nach 60 Minuten ohne Aktivität,
 - beim Starten und beim Stoppen des Dienstes.
 
 Als Aktivität zählt auch das Ausfüllen: Solange jemand im Formular tippt oder in «Felder prüfen» arbeitet, meldet sich die Seite alle paar Minuten beim Server. Die Eingaben selbst stehen bis zum Erstellen des PDF nur im Browser. Beim Neuladen oder Schliessen der Seite mit einem offenen Formular fragt der Browser deshalb nach.
 
-Die Anwendung baut im Betrieb keine Verbindungen nach aussen auf. Es gibt keine Telemetrie, und die Webseite lädt nichts von fremden Servern. Das Protokoll enthält keine Dateinamen und keine Formularinhalte. Bei einem unerwarteten Fehler steht dort die Fehlermeldung des Programms.
+Eine Sitzung entsteht auf dem Server erst mit dem ersten Upload. Wer die Seite nur ansieht, bekommt ein Cookie mit einem Sicherheitsmerkmal und hinterlässt sonst nichts. IP-Adressen hält die Anwendung nur im Arbeitsspeicher, um die Grenze pro Stunde zu zählen, und vergisst sie nach einer Stunde.
+
+Die Anwendung baut im Betrieb keine Verbindungen nach aussen auf. Es gibt keine Telemetrie, und die Webseite lädt nichts von fremden Servern. Das Protokoll enthält keine Dateinamen, keine Formularinhalte und keine IP-Adressen. Bei einem unerwarteten Fehler steht dort die Fehlermeldung des Programms.
+
+## Rechtliches
+
+Die Seite bringt vier Seiten mit, die in der Fusszeile verlinkt sind: `/impressum`, `/datenschutz`, `/nutzungsbedingungen` und `/lizenzen`. Die Texte setzen die Angaben zum Betreiber, die Löschfrist und die Grenzen aus der Konfiguration ein. Sie sind für einen kostenlosen Betrieb in der Schweiz geschrieben, der auch Besuchende aus der EU erreicht. Eine Rechtsberatung ersetzen sie nicht. Vor dem Betrieb gehören sie gelesen und mit dem eigenen Aufbau verglichen:
+
+- Die Datenschutzerklärung sagt, dass der vorgeschaltete Webserver Aufrufe protokolliert und die Protokolle löscht, sobald sie nicht mehr gebraucht werden. Das muss zur Einstellung des eigenen Proxy passen, zum Beispiel zur Aufbewahrung der Zugriffsprotokolle im Nginx Proxy Manager.
+- Läuft die Seite über Cloudflare, gehört `--cloudflare yes` gesetzt (siehe «Cloudflare vor dem eigenen Proxy»).
+- Sicherungen des Containers, etwa Backups in Proxmox, können PDFs enthalten, die zum Zeitpunkt der Sicherung in Arbeit waren. Die Datenschutzerklärung erwähnt keine Sicherungen. Deshalb gehört `/var/lib/pdf-forms` aus den Backups ausgeschlossen.
+
+Die Anwendung steht unter der GNU Affero General Public License. Wer sie im Netz anbietet, muss den Besuchern den Quellcode der laufenden Fassung zugänglich machen, auch mit eigenen Änderungen. Das übernimmt `/quellcode.tar.gz`: Die Seite packt dafür die Dateien, aus denen der Dienst läuft. `/lizenzen` nennt zudem die verwendeten Komponenten mit Version, Lizenz und Quelle.
 
 ## Entfernen
 
@@ -189,7 +225,7 @@ python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev
 ```
 
 ```bash
-python -m pdf_forms set-password
+python -m pdf_forms configure --operator-name 'Vorname Nachname' --operator-address 'Strasse 1, 8000 Ort' --operator-email 'kontakt@example.org'
 ```
 
 ```bash

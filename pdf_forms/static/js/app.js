@@ -9,12 +9,16 @@ const app = document.getElementById("app");
 const stepsEl = document.getElementById("steps");
 const sessionEl = document.getElementById("session");
 const fileNameEl = document.getElementById("file-name");
+const endButton = document.getElementById("end-session");
+const EXPIRED = "Die Sitzung ist abgelaufen, die Dateien wurden gelöscht. Bitte laden Sie das PDF erneut hoch.";
 
 const state = {
   limits: { upload_mb: 50, pages: 100, minutes: 60 },
   doc: null,
   values: {},
   result: null,
+  // files of this session still on the server, e.g. after a reload
+  stored: 0,
 };
 
 function setStep(step) {
@@ -33,6 +37,7 @@ function chrome(visible) {
   stepsEl.hidden = !visible;
   sessionEl.hidden = !visible;
   fileNameEl.textContent = visible && state.doc ? state.doc.name : "";
+  endButton.hidden = !state.doc;
 }
 
 function view(...children) {
@@ -45,9 +50,11 @@ async function attempt(action, onError) {
   try {
     return await action();
   } catch (error) {
-    if (error instanceof ApiError && error.status === 401 && error.code === "unauthenticated") {
-      state.doc = null;
-      showLogin("Die Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.");
+    if (error instanceof ApiError && error.status === 401 && error.code === "session_expired") {
+      // A fresh token for the next upload; the old one went with the cookie.
+      await api.session().catch(() => null);
+      state.stored = 0;
+      showStart(EXPIRED);
       return undefined;
     }
     const message = error instanceof ApiError ? error.message : "Es ist ein unerwarteter Fehler aufgetreten.";
@@ -57,38 +64,9 @@ async function attempt(action, onError) {
   }
 }
 
-// ------------------------------------------------------------------ login
-
-function showLogin(notice) {
-  chrome(false);
-  const error = h("p", { class: "error", role: "alert" });
-  const input = h("input", { type: "password", id: "password", name: "password", autocomplete: "current-password" });
-  const button = h("button", { class: "primary", type: "submit" }, "Anmelden");
-  const form = h("form", { class: "card narrow" },
-    h("h1", null, "Anmelden"),
-    notice && h("p", { class: "notice" }, notice),
-    h("div", { class: "row" }, h("label", { for: "password" }, "Passwort"), input, error),
-    button);
-  form.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    error.textContent = "";
-    button.disabled = true;
-    // The token of an expired session is no longer accepted: fetch a current one first.
-    const ok = await attempt(async () => {
-      await api.session();
-      return api.login(input.value);
-    }, (message) => { error.textContent = message; });
-    button.disabled = false;
-    if (ok) showStart();
-    else { input.value = ""; input.focus(); }
-  });
-  view(form);
-  input.focus();
-}
-
 // ------------------------------------------------------------------ start
 
-function showStart(message) {
+function showStart(message, notice) {
   state.doc = null;
   state.values = {};
   state.result = null;
@@ -127,15 +105,30 @@ function showStart(message) {
     take(ev.dataTransfer ? ev.dataTransfer.files : null);
   });
 
+  const stored = state.stored > 0 && h("p", { class: "notice" },
+    state.stored === 1 ? "Von Ihrer Sitzung liegt noch eine Datei auf dem Server. "
+      : `Von Ihrer Sitzung liegen noch ${state.stored} Dateien auf dem Server. `,
+    h("button", { type: "button", class: "link", onclick: endSession }, "Jetzt löschen"));
+  const legal = (href, text) => h("a", { href, target: "_blank", rel: "noopener" }, text);
+
   view(h("section", { class: "card" },
     h("h1", null, "PDF wählen"),
     h("p", { class: "lead" }, "Laden Sie ein PDF-Formular hoch. Die Felder werden erkannt und als Webformular angezeigt. ",
-      "Am Ende erhalten Sie das ausgefüllte PDF zurück."),
+      "Am Ende erhalten Sie das ausgefüllte PDF zurück. Die Nutzung ist kostenlos."),
+    notice && h("p", { class: "notice" }, notice),
+    stored,
     zone, error,
     h("p", { class: "hint" },
       `Ein PDF, höchstens ${state.limits.upload_mb} MB und ${state.limits.pages} Seiten. `,
-      "Die Datei wird nur auf diesem Server verarbeitet und beim Abmelden oder nach ",
-      `${state.limits.minutes} Minuten ohne Aktivität gelöscht.`)));
+      "Die Datei wird nur auf diesem Server verarbeitet und mit «Dateien löschen» oder spätestens ",
+      `${state.limits.minutes} Minuten nach Ihrer letzten Aktivität gelöscht. `,
+      "Mit dem Hochladen akzeptieren Sie die ", legal("/nutzungsbedingungen", "Nutzungsbedingungen"), ". ",
+      "Wie Ihre Daten bearbeitet werden, steht in der ", legal("/datenschutz", "Datenschutzerklärung"), "."),
+    h("p", { class: "hint" }, "Zum Ausprobieren: ",
+      h("a", { href: "/static/beispiele/beispiel-mit-formularfeldern.pdf", download: "" }, "Beispiel mit Formularfeldern"),
+      ", ",
+      h("a", { href: "/static/beispiele/beispiel-ohne-formularfelder.pdf", download: "" }, "Beispiel ohne Formularfelder"),
+      ".")));
 }
 
 // A file dropped next to the drop zone must not make the browser leave the page.
@@ -253,10 +246,7 @@ async function keepAlive() {
   if (!state.doc || Date.now() - lastPing < PING_EVERY) return;
   lastPing = Date.now();
   const session = await api.session().catch(() => null);
-  if (session && !session.authenticated && state.doc) {
-    state.doc = null;
-    showLogin("Die Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.");
-  }
+  if (session && session.expired && state.doc) showStart(EXPIRED);
 }
 for (const type of ["input", "keydown", "pointerdown"]) {
   document.addEventListener(type, keepAlive, { capture: true, passive: true });
@@ -270,11 +260,14 @@ window.addEventListener("beforeunload", (ev) => {
   ev.returnValue = "";
 });
 
-document.getElementById("logout").addEventListener("click", async () => {
-  await attempt(() => api.logout(), () => {});
-  state.doc = null;
-  showLogin();
-});
+// Deletes every file of this session on the server.
+async function endSession() {
+  const ended = await attempt(() => api.end(), (message) => showStart(message));
+  if (!ended) return;
+  state.stored = 0;
+  showStart("", "Ihre Dateien wurden auf dem Server gelöscht.");
+}
+endButton.addEventListener("click", endSession);
 
 (async function start() {
   const session = await attempt(() => api.session(), (message) => {
@@ -283,6 +276,6 @@ document.getElementById("logout").addEventListener("click", async () => {
   });
   if (!session) return;
   state.limits = session.limits;
-  if (session.authenticated) showStart();
-  else showLogin();
+  state.stored = session.documents || 0;
+  showStart();
 })();

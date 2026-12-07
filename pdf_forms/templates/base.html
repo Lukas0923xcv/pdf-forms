@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · PDF-Formulare ausfüllen</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/">PDF-Formulare ausfüllen</a>
+  </header>
+  <main class="legal-page">
+    {% block content %}{% endblock %}
+  </main>
+  {% include "footer.html" %}
+</body>
+</html>

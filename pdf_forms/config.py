@@ -1,7 +1,7 @@
 """Configuration, read from a JSON file.
 
-The file holds the password hash and the key that signs session cookies. It
-is listed in .gitignore and must never be committed or logged.
+The file holds the key that signs session cookies. It is listed in
+.gitignore and must never be committed or logged.
 """
 
 from __future__ import annotations
@@ -12,15 +12,12 @@ import secrets
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-from werkzeug.security import generate_password_hash
-
 ENV_VAR = "PDF_FORMS_CONFIG"
 DEFAULT_FILE = "config.json"
 
 
 @dataclass
 class Config:
-    password_hash: str = ""
     secret_key: str = ""
     # uploaded and generated PDFs; emptied when the service starts and stops
     work_dir: str = "work"
@@ -30,14 +27,33 @@ class Config:
     https: bool = False
     # address of the reverse proxy whose X-Forwarded-* headers are trusted
     trusted_proxy: str = ""
+    # proxies in a row that add to X-Forwarded-For, e.g. 2 for Cloudflare
+    # in front of an own reverse proxy
+    trusted_proxy_count: int = 1
     max_upload_mb: int = 50
     max_pages: int = 100
     # files are deleted after this many minutes without activity
     session_minutes: int = 60
+    # uploads and created PDFs per IP address and hour
+    limit_per_hour: int = 60
+    # documents kept at the same time, all visitors together
+    max_documents: int = 30
+    # shown in the legal notice and the privacy policy
+    operator_name: str = ""
+    operator_address: str = ""
+    operator_email: str = ""
+    # the site is reached through Cloudflare: named in the privacy policy
+    cloudflare: bool = False
+
+    @property
+    def missing(self) -> list[str]:
+        """Settings the server cannot run without."""
+        names = ("secret_key", "operator_name", "operator_address", "operator_email")
+        return [name for name in names if not getattr(self, name).strip()]
 
     @property
     def ready(self) -> bool:
-        return bool(self.password_hash and self.secret_key)
+        return not self.missing
 
 
 def default_path() -> Path:
@@ -60,7 +76,8 @@ def load(path: str | Path | None = None) -> Config:
         if expected is int and isinstance(value, bool) or not isinstance(value, expected):
             raise ValueError(f"{path}: «{item.name}» hat den falschen Typ")
         setattr(config, item.name, value)
-    for name in ("port", "max_upload_mb", "max_pages", "session_minutes"):
+    for name in ("port", "max_upload_mb", "max_pages", "session_minutes", "limit_per_hour", "max_documents",
+                 "trusted_proxy_count"):
         if getattr(config, name) < 1:
             raise ValueError(f"{path}: «{name}» muss grösser als 0 sein")
     return config
@@ -87,13 +104,9 @@ def save(config: Config, path: str | Path | None = None) -> Path:
     return path
 
 
-def set_password(password: str, path: str | Path | None = None) -> Path:
-    """Store the hash of the login password. Creates the file and the cookie
-    key if they do not exist yet."""
-    if len(password) < 8:
-        raise ValueError("Das Passwort muss mindestens 8 Zeichen haben.")
-    config = load(path)
-    config.password_hash = generate_password_hash(password)
-    if not config.secret_key:
-        config.secret_key = secrets.token_hex(32)
-    return save(config, path)
+def ensure_secret_key(config: Config) -> bool:
+    """Create the key that signs the session cookies. True if it was missing."""
+    if config.secret_key:
+        return False
+    config.secret_key = secrets.token_hex(32)
+    return True

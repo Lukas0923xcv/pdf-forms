@@ -93,19 +93,28 @@ def bad_signature() -> AppError:
     return AppError("bad_signature", "Die Unterschrift ist kein gültiges PNG-Bild.")
 
 
-def unauthenticated() -> AppError:
-    return AppError("unauthenticated", "Bitte melden Sie sich an.", status=401)
-
-
-def bad_password() -> AppError:
-    return AppError("bad_password", "Das Passwort ist falsch.", status=401)
-
-
-def too_many_attempts() -> AppError:
+def session_expired() -> AppError:
     return AppError(
-        "too_many_attempts",
-        "Zu viele Anmeldeversuche. Bitte warten Sie einige Minuten.",
+        "session_expired",
+        "Die Sitzung ist abgelaufen, die Dateien wurden gelöscht. Bitte laden Sie das PDF erneut hoch.",
+        status=401,
+    )
+
+
+def too_many_requests(limit: int) -> AppError:
+    return AppError(
+        "too_many_requests",
+        f"Von Ihrer Adresse kamen in der letzten Stunde mehr als {limit} Uploads und erstellte PDFs. "
+        "Bitte versuchen Sie es später erneut.",
         status=429,
+    )
+
+
+def busy() -> AppError:
+    return AppError(
+        "busy",
+        "Der Dienst ist gerade ausgelastet. Bitte versuchen Sie es in einigen Minuten erneut.",
+        status=503,
     )
 
 

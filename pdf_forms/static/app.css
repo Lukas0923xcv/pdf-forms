@@ -42,7 +42,7 @@ p { margin: 0 0 0.75rem; }
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
-.brand { font-weight: 650; font-size: 1.05rem; white-space: nowrap; }
+.brand { font-weight: 650; font-size: 1.05rem; white-space: nowrap; color: inherit; text-decoration: none; }
 .steps {
   display: flex; gap: 0.5rem; list-style: none; margin: 0; padding: 0; flex: 1;
   counter-reset: step;
@@ -196,6 +196,20 @@ input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; m
 .signature-note { margin-top: 1rem; }
 
 .noscript { max-width: 40rem; margin: 3rem auto; text-align: center; }
+
+/* ------------------------------------------------------ legal pages, footer */
+
+.legal { max-width: 1360px; margin: 0 auto; padding: 0 2rem 2rem; }
+.legal nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; border-top: 1px solid var(--line); padding-top: 1rem; font-size: 0.875rem; }
+.legal a, .hint a, .notice a { color: var(--accent); }
+.legal-page { max-width: 46rem; }
+.legal-page h2 { margin-top: 1.75rem; color: var(--text); }
+.legal-page a { color: var(--accent); overflow-wrap: anywhere; }
+.legal-page ul { padding-left: 1.25rem; margin: 0 0 0.75rem; }
+.legal-page li { margin-bottom: 0.35rem; }
+.address { margin-bottom: 1rem; }
+.components { border-collapse: collapse; width: 100%; margin-bottom: 1rem; font-size: 0.9rem; }
+.components th, .components td { text-align: left; vertical-align: top; padding: 0.4rem 0.75rem 0.4rem 0; border-bottom: 1px solid var(--line); }
 
 @media (max-width: 1000px) {
   .top { flex-wrap: wrap; gap: 0.75rem 1.5rem; padding: 0.75rem 1rem; }

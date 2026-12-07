@@ -45,8 +45,7 @@ async function request(method, url, { json, form } = {}) {
 
 export const api = {
   session: () => request("GET", "/api/session"),
-  login: (password) => request("POST", "/api/login", { json: { password } }),
-  logout: () => request("POST", "/api/logout", { json: {} }),
+  end: () => request("POST", "/api/session/end", { json: {} }),
   upload: (file) => {
     const form = new FormData();
     form.append("file", file, file.name);

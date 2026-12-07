@@ -1,8 +1,11 @@
 """Sessions and their documents.
 
 Everything lives in memory and in the work directory. The work directory is
-emptied when the service starts and stops; a session's files are deleted on
-logout and after a period without activity.
+emptied when the service starts and stops; a session's files are deleted when
+the visitor ends the session and after a period without activity.
+
+A session only exists on the server once it has uploaded a file. Visitors
+who only look at the page leave nothing behind.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from .analyze import Analysis
 
 _ID = re.compile(r"^[A-Za-z0-9_-]{20,40}$")
 MAX_DOCUMENTS_PER_SESSION = 5
+MIN_FREE_BYTES = 512 * 1024 * 1024
 
 
 @dataclass
@@ -46,9 +50,12 @@ class Entry:
 
 
 class Store:
-    def __init__(self, work_dir: str | Path, idle_seconds: float):
+    def __init__(self, work_dir: str | Path, idle_seconds: float, max_documents: int = 30,
+                 min_free_bytes: int = MIN_FREE_BYTES):
         self.work_dir = Path(work_dir).resolve()
         self.idle_seconds = idle_seconds
+        self.max_documents = max_documents
+        self.min_free_bytes = min_free_bytes
         self._lock = threading.RLock()
         self._sessions: dict[str, float] = {}
         self._entries: dict[str, Entry] = {}
@@ -56,12 +63,6 @@ class Store:
         self.clear()
 
     # ---------------------------------------------------------------- sessions
-
-    def new_session(self) -> str:
-        sid = secrets.token_urlsafe(24)
-        with self._lock:
-            self._sessions[sid] = time.monotonic()
-        return sid
 
     def touch(self, sid: str | None) -> bool:
         """Record activity. False if the session is unknown or has expired."""
@@ -85,14 +86,23 @@ class Store:
     # --------------------------------------------------------------- documents
 
     def create(self, owner: str, name: str) -> Entry:
+        """A new document. Removes the oldest of the session beyond its limit,
+        and refuses when all visitors together hold the most documents allowed
+        or the disk is nearly full."""
         with self._lock:
             mine = sorted((e for e in self._entries.values() if e.owner == owner), key=lambda e: e.created)
             while len(mine) >= MAX_DOCUMENTS_PER_SESSION:
                 self._remove(mine.pop(0))
+            if len(self._entries) >= self.max_documents:
+                raise errors.busy()
+            if shutil.disk_usage(self.work_dir).free < self.min_free_bytes:
+                raise errors.busy()
             doc_id = secrets.token_urlsafe(18)
             entry = Entry(id=doc_id, owner=owner, name=name, dir=self.work_dir / doc_id)
             entry.dir.mkdir()
             self._entries[doc_id] = entry
+            # The first document starts the session on the server.
+            self._sessions[owner] = time.monotonic()
             return entry
 
     def get(self, owner: str, doc_id: str) -> Entry:
@@ -102,6 +112,10 @@ class Store:
             if entry is None or entry.owner != owner:
                 raise errors.not_found()
             return entry
+
+    def count(self, owner: str | None) -> int:
+        with self._lock:
+            return sum(1 for e in self._entries.values() if owner and e.owner == owner)
 
     def remove(self, entry: Entry) -> None:
         with self._lock:

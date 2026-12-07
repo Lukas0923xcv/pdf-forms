@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Nutzungsbedingungen{% endblock %}
+{% block content %}
+<h1>Nutzungsbedingungen</h1>
+<p class="hint">Stand: Dezember 2026</p>
+
+<h2>Angebot</h2>
+<p>{{ operator.name }} (siehe <a href="/impressum">Impressum</a>) stellt diese Seite kostenlos zur Verfügung. Es besteht kein Anspruch darauf, dass sie erreichbar ist oder bestimmte Funktionen bietet. Das Angebot kann jederzeit eingeschränkt oder eingestellt werden. Mit dem Hochladen eines PDF akzeptieren Sie diese Bedingungen.</p>
+
+<h2>Erlaubte Nutzung</h2>
+<p>Laden Sie nur Dokumente hoch, die Sie bearbeiten dürfen, und tragen Sie nur Angaben ein, die Sie verwenden dürfen. Nicht erlaubt sind insbesondere:</p>
+<ul>
+  <li>rechtswidrige Inhalte und das Fälschen oder Verfälschen von Dokumenten,</li>
+  <li>Versuche, den Dienst zu stören, zu überlasten oder Schutzmassnahmen zu umgehen,</li>
+  <li>automatisierte Massenabfragen.</li>
+</ul>
+<p>Pro IP-Adresse sind höchstens {{ limit_per_hour }} Uploads und erstellte PDFs pro Stunde möglich, pro PDF höchstens {{ max_upload_mb }} MB und {{ max_pages }} Seiten.</p>
+
+<h2>Ergebnis prüfen</h2>
+<p>Die Felder werden automatisch erkannt. Dabei können Felder fehlen, falsch beschriftet sein oder Text an der falschen Stelle landen. Prüfen Sie das erzeugte PDF vollständig, bevor Sie es verwenden. Für den Inhalt und die Verwendung des ausgefüllten Formulars sind Sie selbst verantwortlich. Die Seite bietet keine Rechts- oder Steuerberatung.</p>
+
+<h2>Keine Aufbewahrung</h2>
+<p>Die Seite ist kein Speicherdienst. Alle Dateien werden spätestens {{ minutes }} Minuten nach Ihrer letzten Aktivität gelöscht (siehe <a href="/datenschutz">Datenschutzerklärung</a>). Behalten Sie eine eigene Kopie Ihrer Dokumente.</p>
+
+<h2>Haftung</h2>
+<p>Der Betreiber haftet nur für Schäden, die er vorsätzlich oder grobfahrlässig verursacht. Jede weitere Haftung ist ausgeschlossen, soweit das Gesetz dies zulässt. Das gilt besonders für Schäden aus fehlerhaften Ergebnissen, aus Datenverlust, aus Unterbrüchen und Störungen sowie aus Inhalten, die Nutzende hochladen. Zwingende gesetzliche Haftung bleibt vorbehalten.</p>
+
+<h2>Software</h2>
+<p>Die Seite läuft mit freier Software unter der GNU Affero General Public License. Diese Software wird ohne Gewährleistung bereitgestellt. Quellcode und Lizenzen stehen unter <a href="/lizenzen">Quellcode und Lizenzen</a>.</p>
+
+<h2>Änderungen, anwendbares Recht</h2>
+<p>Die Bedingungen können geändert werden. Es gilt die beim Hochladen veröffentlichte Fassung. Es gilt Schweizer Recht. Gerichtsstand ist der Wohnsitz des Betreibers, soweit zwingende Bestimmungen nichts anderes vorsehen.</p>
+{% endblock %}

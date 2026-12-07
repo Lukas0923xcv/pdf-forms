@@ -4,12 +4,14 @@
 #
 #   deploy/install.sh [--domain DOMAIN]
 #
-# Das Skript darf beliebig oft laufen. Beim ersten Mal fragt es nach dem
-# Anmeldepasswort. Danach aktualisiert es nur noch das Programm und lässt
-# Passwort und Einstellungen stehen.
+# Das Skript darf beliebig oft laufen. Beim ersten Mal fragt es nach Name,
+# Adresse und E-Mail des Betreibers für Impressum und Datenschutzerklärung.
+# Danach aktualisiert es nur noch das Programm und lässt die Einstellungen
+# stehen.
 #
-# Ohne Rückfragen: PDF_FORMS_PASSWORD (und bei Bedarf PDF_FORMS_DOMAIN) als
-# Umgebungsvariable mitgeben.
+# Ohne Rückfragen: PDF_FORMS_OPERATOR_NAME, PDF_FORMS_OPERATOR_ADDRESS,
+# PDF_FORMS_OPERATOR_EMAIL (und bei Bedarf PDF_FORMS_DOMAIN) als
+# Umgebungsvariablen mitgeben.
 
 set -euo pipefail
 umask 022
@@ -74,22 +76,29 @@ setting() {
     printf '%s\n' "$SETTINGS" | sed -n "s/^$1=//p"
 }
 
-ask_password() {
-    local first second
-    while :; do
-        IFS= read -r -s -p "Anmeldepasswort für die Webseite (mindestens 8 Zeichen): " first
-        echo
-        if [ "${#first}" -lt 8 ]; then
-            say "Das Passwort ist zu kurz."
-            continue
-        fi
-        IFS= read -r -s -p "Passwort wiederholen: " second
-        echo
-        if [ "$first" = "$second" ]; then
-            PASSWORD=$first
-            return 0
-        fi
-        say "Die beiden Eingaben stimmen nicht überein."
+valid_email() {
+    [[ $1 =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]]
+}
+
+# Liest einen Eintrag aus der bestehenden Konfiguration, leer wenn er fehlt.
+config_value() {
+    [ -f "$CONFIG" ] || return 0
+    python3 -c 'import json, sys
+value = json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2], "")
+print(value if isinstance(value, str) else "")' "$CONFIG" "$1" 2>/dev/null || true
+}
+
+ask_operator() {
+    say "Impressum und Datenschutzerklärung nennen den Betreiber der Seite mit Name, Postadresse"
+    say "und E-Mail. Die Angaben erscheinen öffentlich auf der Webseite."
+    while [ -z "$OPERATOR_NAME" ]; do
+        IFS= read -r -p "Name: " OPERATOR_NAME
+    done
+    while [ -z "$OPERATOR_ADDRESS" ]; do
+        IFS= read -r -p "Postadresse (zum Beispiel «Musterstrasse 1, 8000 Zürich»): " OPERATOR_ADDRESS
+    done
+    while ! valid_email "$OPERATOR_EMAIL"; do
+        IFS= read -r -p "E-Mail: " OPERATOR_EMAIL
     done
 }
 
@@ -112,7 +121,9 @@ ask_domain() {
 
 DOMAIN=${PDF_FORMS_DOMAIN-}
 DOMAIN_GIVEN=${PDF_FORMS_DOMAIN+yes}
-PASSWORD=${PDF_FORMS_PASSWORD-}
+OPERATOR_NAME=${PDF_FORMS_OPERATOR_NAME-}
+OPERATOR_ADDRESS=${PDF_FORMS_OPERATOR_ADDRESS-}
+OPERATOR_EMAIL=${PDF_FORMS_OPERATOR_EMAIL-}
 
 while [ $# -gt 0 ]; do
     case $1 in
@@ -142,11 +153,14 @@ done
 [ "$(id -u)" -eq 0 ] || die "Bitte als root ausführen."
 command -v apt-get >/dev/null || die "apt-get fehlt. Dieses Skript ist für Debian 13 gedacht."
 [ -d /run/systemd/system ] || die "systemd läuft nicht. Der Dienst lässt sich so nicht einrichten."
-for needed in pdf_forms/__main__.py requirements.txt deploy/pdf-forms.service; do
+for needed in pdf_forms/__main__.py requirements.txt deploy/pdf-forms.service LICENSE; do
     [ -f "$SOURCE/$needed" ] || die "$SOURCE/$needed fehlt. Das Skript muss im Ordner deploy des Repositorys liegen."
 done
 if [ -n "$DOMAIN" ] && ! valid_domain "$DOMAIN"; then
     die "«$DOMAIN» ist kein gültiger Domainname."
+fi
+if [ -n "$OPERATOR_EMAIL" ] && ! valid_email "$OPERATOR_EMAIL"; then
+    die "«$OPERATOR_EMAIL» ist keine gültige E-Mail-Adresse."
 fi
 
 # shellcheck source=/dev/null
@@ -155,25 +169,35 @@ if [ "$system" != "debian 13" ]; then
     say "Hinweis: Das Skript ist für Debian 13 geschrieben, gefunden wurde «${system:-unbekannt}». Es läuft trotzdem weiter."
 fi
 
-# Ob schon ein Passwort gesetzt ist, entscheidet, ob dies eine Erstinstallation ist.
+# Ob schon ein Schlüssel für die Cookies da ist, entscheidet, ob dies eine
+# Erstinstallation ist.
 FIRST=yes
-if [ -f "$CONFIG" ] && grep -Eq '"password_hash": *"[^"]' "$CONFIG"; then
+if [ -n "$(config_value secret_key)" ]; then
     FIRST=no
+fi
+
+# Angaben zum Betreiber: aus der Umgebung, sonst aus der bestehenden
+# Konfiguration, sonst als Frage.
+OPERATOR_GIVEN=no
+if [ -n "$OPERATOR_NAME$OPERATOR_ADDRESS$OPERATOR_EMAIL" ]; then
+    OPERATOR_GIVEN=yes
+fi
+[ -n "$OPERATOR_NAME" ] || OPERATOR_NAME=$(config_value operator_name)
+[ -n "$OPERATOR_ADDRESS" ] || OPERATOR_ADDRESS=$(config_value operator_address)
+[ -n "$OPERATOR_EMAIL" ] || OPERATOR_EMAIL=$(config_value operator_email)
+if [ -z "$OPERATOR_NAME" ] || [ -z "$OPERATOR_ADDRESS" ] || ! valid_email "$OPERATOR_EMAIL"; then
+    [ -t 0 ] || die "Angaben zum Betreiber fehlen. Im Terminal starten oder PDF_FORMS_OPERATOR_NAME, PDF_FORMS_OPERATOR_ADDRESS und PDF_FORMS_OPERATOR_EMAIL setzen."
+    ask_operator
+    OPERATOR_GIVEN=yes
 fi
 
 if [ "$FIRST" = yes ]; then
     say "PDF-Formulare wird installiert."
-    if [ -z "$PASSWORD" ]; then
-        [ -t 0 ] || die "Kein Passwort angegeben. Entweder im Terminal starten oder PDF_FORMS_PASSWORD setzen."
-        ask_password
-    elif [ "${#PASSWORD}" -lt 8 ]; then
-        die "Das Passwort muss mindestens 8 Zeichen haben."
-    fi
     if [ -z "$DOMAIN_GIVEN" ] && [ -t 0 ]; then
         ask_domain
     fi
 else
-    say "PDF-Formulare wird aktualisiert. Passwort und Einstellungen bleiben, wie sie sind."
+    say "PDF-Formulare wird aktualisiert. Die Einstellungen bleiben, wie sie sind."
 fi
 
 # --- Pakete ---------------------------------------------------------------
@@ -202,9 +226,15 @@ step "Programm kopieren"
 NEW=$PREFIX/app.new
 rm -rf "$NEW"
 install -d -m 0755 "$NEW"
-cp -R "$SOURCE/pdf_forms" "$NEW/"
-cp "$SOURCE/requirements.txt" "$NEW/"
-find "$NEW" -type d -name __pycache__ -prune -exec rm -rf {} +
+# Alles, was zum Quellcode gehört, den die Seite zum Herunterladen anbietet.
+cp -R "$SOURCE/pdf_forms" "$SOURCE/deploy" "$NEW/"
+for dir in scripts tests; do
+    [ ! -d "$SOURCE/$dir" ] || cp -R "$SOURCE/$dir" "$NEW/"
+done
+for file in LICENSE README.md pyproject.toml requirements.txt requirements-dev.txt; do
+    [ ! -f "$SOURCE/$file" ] || cp "$SOURCE/$file" "$NEW/"
+done
+find "$NEW" \( -name __pycache__ -o -name .pytest_cache \) -type d -prune -exec rm -rf {} +
 chown -R root:root "$NEW"
 chmod -R u=rwX,go=rX "$NEW"
 
@@ -241,16 +271,17 @@ if [ "$FIRST" = yes ]; then
         app configure --config "$CONFIG" --work-dir "$WORK_DIR" --host 0.0.0.0 --port "$PORT" \
             --https no --trusted-proxy "" >/dev/null
     fi
-    printf '%s\n' "$PASSWORD" | app set-password --config "$CONFIG" >/dev/null ||
-        die "Das Passwort konnte nicht gespeichert werden."
 elif [ -n "$DOMAIN" ]; then
     app configure --config "$CONFIG" --host 127.0.0.1 --https yes --trusted-proxy 127.0.0.1 >/dev/null
 fi
-PASSWORD=
+if [ "$FIRST" = yes ] || [ "$OPERATOR_GIVEN" = yes ]; then
+    app configure --config "$CONFIG" --operator-name "$OPERATOR_NAME" --operator-address "$OPERATOR_ADDRESS" \
+        --operator-email "$OPERATOR_EMAIL" >/dev/null || die "Die Angaben zum Betreiber wurden nicht angenommen."
+fi
 chown root:"$APP_USER" "$CONFIG"
 chmod 0640 "$CONFIG"
 SETTINGS=$(app configure --config "$CONFIG")
-[ "$(setting password)" = yes ] || die "In $CONFIG ist kein Passwort gesetzt."
+[ "$(setting ready)" = yes ] || die "In $CONFIG fehlen Einstellungen. Anzeigen mit: pdf-forms configure"
 PORT=$(setting port)
 
 # --- Dienst ---------------------------------------------------------------
@@ -259,18 +290,18 @@ step "Dienst einrichten"
 install -o root -g root -m 0644 "$SOURCE/deploy/pdf-forms.service" "$UNIT"
 cat >"$WRAPPER" <<EOF
 #!/bin/sh
-# Verwaltungsbefehle für PDF-Formulare: pdf-forms set-password | configure [Optionen]
+# Verwaltungsbefehl für PDF-Formulare: pdf-forms configure [Optionen]
 case "\${1-}" in
-    set-password | configure | --version | --help | -h) ;;
+    configure | --version | --help | -h) ;;
     *)
-        echo "Aufruf: pdf-forms set-password | configure [Optionen]" >&2
+        echo "Aufruf: pdf-forms configure [Optionen], Hilfe mit: pdf-forms configure --help" >&2
         exit 2
         ;;
 esac
 export PDF_FORMS_CONFIG=$CONFIG
 cd $APP_DIR || exit 1
 $VENV/bin/python -m pdf_forms "\$@" || exit \$?
-if [ "\$1" = set-password ] || { [ "\$1" = configure ] && [ \$# -gt 1 ]; }; then
+if [ "\$1" = configure ] && [ \$# -gt 1 ]; then
     echo "Die Änderung gilt nach einem Neustart: systemctl restart pdf-forms"
 fi
 EOF
@@ -348,9 +379,12 @@ elif [ "$(setting https)" = yes ]; then
     say "  Adresse:    die Adresse des Reverse Proxy (die Anwendung lauscht auf Port $PORT)"
 else
     say "  Adresse:    http://$address:$PORT"
-    say "              Ohne HTTPS geht das Passwort unverschlüsselt über das Netz. Für den Betrieb"
+    say "              Ohne HTTPS gehen PDFs und Eingaben unverschlüsselt über das Netz. Für den Betrieb"
     say "              hinter einem eigenen Reverse Proxy siehe README.md, Abschnitt «HTTPS»."
 fi
 say "  Status:     systemctl status pdf-forms"
 say "  Protokoll:  journalctl -u pdf-forms"
-say "  Passwort:   pdf-forms set-password"
+say "  Angaben:    pdf-forms configure (Betreiber, Proxy, Cloudflare)"
+say ""
+say "Bitte Impressum, Datenschutzerklärung und Nutzungsbedingungen auf der Webseite lesen"
+say "und prüfen, ob sie zum eigenen Betrieb passen (README.md, Abschnitt «Rechtliches»)."

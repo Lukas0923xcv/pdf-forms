@@ -1,28 +1,32 @@
-"""The web application: login, upload, field list, filling, download.
+"""The web application: upload, field list, filling, download, and the
+pages on the operator, privacy, terms and licences.
 
 The browser talks to a small JSON API under /api. Nothing here makes a
 network request of its own; every file stays in the work directory until it
-is deleted.
+is deleted. The site is open to everyone: limits per address and for all
+visitors together keep one visitor from using it up.
 """
 
 from __future__ import annotations
 
+import io
 import logging
 import re
 import secrets
+import tarfile
 import threading
 import time
 import unicodedata
 from collections import deque
 from datetime import timedelta
+from importlib import metadata
 from pathlib import Path
 
 import pymupdf
-from flask import Flask, jsonify, request, send_file, session
+from flask import Flask, Response, jsonify, render_template, request, send_file, session
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
-from werkzeug.security import check_password_hash
 
-from . import analyze, errors, fill, pdfdoc
+from . import __version__, analyze, errors, fill, pdfdoc
 from .config import Config
 from .model import merge_client_fields
 from .store import Entry, Store
@@ -31,42 +35,110 @@ log = logging.getLogger("pdf_forms")
 
 PREVIEW_DPI = 120
 PREVIEW_MAX_PIXELS = 2600          # longest side of a preview image
-LOGIN_ATTEMPTS = 5
-LOGIN_WINDOW = 300.0               # seconds
-STATIC = Path(__file__).resolve().parent / "static"
+PACKAGE = Path(__file__).resolve().parent
+ROOT = PACKAGE.parent
+STATIC = PACKAGE / "static"
+LICENSE = ROOT / "LICENSE"
+REPOSITORY = "https://github.com/Lukas0923xcv/pdf-forms"
 
-_OPEN_PATHS = ("/api/session", "/api/login")
+# What the source archive holds: everything the installer puts on the server.
+SOURCE_ITEMS = ("LICENSE", "README.md", "pyproject.toml", "requirements.txt", "requirements-dev.txt",
+                "pdf_forms", "deploy", "scripts", "tests")
+
+# Third-party software in the running service, for the licence page.
+COMPONENTS = (
+    ("PyMuPDF mit MuPDF", "pymupdf", "GNU AGPL 3.0", "https://github.com/pymupdf/PyMuPDF"),
+    ("Flask", "flask", "BSD-3-Clause", "https://github.com/pallets/flask"),
+    ("Werkzeug", "werkzeug", "BSD-3-Clause", "https://github.com/pallets/werkzeug"),
+    ("Jinja", "jinja2", "BSD-3-Clause", "https://github.com/pallets/jinja"),
+    ("MarkupSafe", "markupsafe", "BSD-3-Clause", "https://github.com/pallets/markupsafe"),
+    ("itsdangerous", "itsdangerous", "BSD-3-Clause", "https://github.com/pallets/itsdangerous"),
+    ("Click", "click", "BSD-3-Clause", "https://github.com/pallets/click"),
+    ("Blinker", "blinker", "MIT", "https://github.com/pallets-eco/blinker"),
+    ("Waitress", "waitress", "ZPL-2.1", "https://github.com/Pylons/waitress"),
+    ("NumPy", "numpy", "BSD-3-Clause und weitere", "https://github.com/numpy/numpy"),
+    ("OpenCV (opencv-python-headless)", "opencv-python-headless", "Apache-2.0", "https://github.com/opencv/opencv-python"),
+)
+
+_SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
 
-class LoginLimiter:
-    """Allows a handful of wrong passwords per address, then makes it wait."""
+class RateLimiter:
+    """Counts uploads and created PDFs per address over the last hour.
 
-    def __init__(self, attempts: int = LOGIN_ATTEMPTS, window: float = LOGIN_WINDOW):
-        self.attempts = attempts
+    Addresses live in memory only and are forgotten once their last event is
+    older than the window."""
+
+    def __init__(self, limit: int, window: float = 3600.0):
+        self.limit = limit
         self.window = window
-        self._failures: dict[str, deque] = {}
+        self._events: dict[str, deque] = {}
         self._lock = threading.Lock()
 
     def _recent(self, key: str, now: float) -> deque:
-        items = self._failures.setdefault(key, deque())
+        items = self._events.setdefault(key, deque())
         while items and now - items[0] > self.window:
             items.popleft()
         return items
 
-    def blocked(self, key: str) -> bool:
+    def allowed(self, key: str) -> bool:
         with self._lock:
-            return len(self._recent(key, time.monotonic())) >= self.attempts
+            now = time.monotonic()
+            allowed = len(self._recent(key, now)) < self.limit
+            if not self._events[key]:
+                del self._events[key]
+            return allowed
 
-    def fail(self, key: str) -> None:
+    def add(self, key: str) -> None:
         now = time.monotonic()
         with self._lock:
             self._recent(key, now).append(now)
-            for other in [k for k, v in self._failures.items() if not v or now - v[-1] > self.window]:
-                del self._failures[other]
+            for other in [k for k, v in self._events.items() if not v or now - v[-1] > self.window]:
+                del self._events[other]
 
-    def reset(self, key: str) -> None:
+    def __len__(self) -> int:
         with self._lock:
-            self._failures.pop(key, None)
+            return len(self._events)
+
+
+_source_lock = threading.Lock()
+_source_cache: list[bytes] = []
+
+
+def source_archive() -> bytes:
+    """The source code of this installation as a tar.gz, built once from the
+    files the service runs from."""
+    with _source_lock:
+        if not _source_cache:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+                for item in SOURCE_ITEMS:
+                    path = ROOT / item
+                    if path.is_symlink() or not path.exists():
+                        continue
+                    files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
+                    for file in files:
+                        rel = file.relative_to(ROOT)
+                        if file.is_symlink() or "__pycache__" in rel.parts or file.suffix in (".pyc", ".pyo"):
+                            continue
+                        info = tar.gettarinfo(str(file), arcname=f"pdf-forms/{rel.as_posix()}")
+                        info.uid = info.gid = 0
+                        info.uname = info.gname = ""
+                        with file.open("rb") as fh:
+                            tar.addfile(info, fh)
+            _source_cache.append(buf.getvalue())
+        return _source_cache[0]
+
+
+def components() -> list[dict]:
+    result = []
+    for name, dist, licence, url in COMPONENTS:
+        try:
+            version = metadata.version(dist)
+        except metadata.PackageNotFoundError:
+            version = ""
+        result.append({"name": name, "version": version, "licence": licence, "url": url})
+    return result
 
 
 def clean_filename(name: str) -> str:
@@ -108,7 +180,7 @@ def describe(entry: Entry) -> dict:
 
 def create_app(config: Config, *, sweeper: bool = True) -> Flask:
     if not config.ready:
-        raise RuntimeError("configuration has no password hash or secret key")
+        raise RuntimeError("configuration is missing: " + ", ".join(config.missing))
     app = Flask(__name__, static_folder=str(STATIC), static_url_path="/static")
     app.config.update(
         SECRET_KEY=config.secret_key,
@@ -121,8 +193,8 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
         PERMANENT_SESSION_LIFETIME=timedelta(minutes=config.session_minutes),
         JSON_AS_ASCII=False,
     )
-    store = Store(config.work_dir, config.session_minutes * 60)
-    limiter = LoginLimiter()
+    store = Store(config.work_dir, config.session_minutes * 60, max_documents=config.max_documents)
+    limiter = RateLimiter(config.limit_per_hour)
     analysis_slots = threading.BoundedSemaphore(2)
     stop = threading.Event()
     app.extensions["pdf_forms"] = {"store": store, "limiter": limiter, "stop": stop, "config": config}
@@ -141,6 +213,29 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
 
     def sid() -> str:
         return session.get("sid", "")
+
+    def client() -> str:
+        # Behind a trusted proxy, waitress has already put the visitor's
+        # address here. It is used for the limits and nothing else.
+        return request.remote_addr or "unbekannt"
+
+    def check_limit() -> None:
+        if not limiter.allowed(client()):
+            raise errors.too_many_requests(config.limit_per_hour)
+
+    def legal(**extra) -> dict:
+        return {
+            "operator": {"name": config.operator_name, "address": config.operator_address,
+                         "email": config.operator_email},
+            "cloudflare": config.cloudflare,
+            "minutes": config.session_minutes,
+            "limit_per_hour": config.limit_per_hour,
+            "max_upload_mb": config.max_upload_mb,
+            "max_pages": config.max_pages,
+            "version": __version__,
+            "repository": REPOSITORY,
+            **extra,
+        }
 
     def payload() -> dict:
         data = request.get_json(silent=True)
@@ -187,21 +282,18 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
         path = request.path
         if not path.startswith("/api/"):
             return None
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if request.method not in _SAFE_METHODS:
             token = session.get("csrf")
+            if not token:
+                # The cookie expired together with the session.
+                raise errors.session_expired()
             sent = request.headers.get("X-CSRF-Token", "")
             # Compared as bytes: compare_digest() refuses text outside ASCII.
-            if not token or not secrets.compare_digest(token.encode(), sent.encode()):
-                # No session at all means the cookie has expired. Saying so
-                # takes the page to the login instead of showing an error.
-                if not session and path not in _OPEN_PATHS:
-                    raise errors.unauthenticated()
+            if not secrets.compare_digest(token.encode(), sent.encode()):
                 raise errors.bad_csrf()
-        if path in _OPEN_PATHS:
-            return None
-        if not store.touch(session.get("sid")):
+        if path.startswith("/api/documents/") and not store.touch(session.get("sid")):
             session.pop("sid", None)
-            raise errors.unauthenticated()
+            raise errors.session_expired()
         return None
 
     @app.after_request
@@ -248,55 +340,70 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
 
     @app.get("/")
     def index():
-        return send_file(STATIC / "index.html", mimetype="text/html", max_age=0)
+        return render_template("index.html", new_tab=True)
 
     @app.get("/healthz")
     def health():
         return jsonify({"status": "ok"})
 
+    @app.get("/impressum")
+    def imprint():
+        return render_template("impressum.html", **legal(page="impressum"))
+
+    @app.get("/datenschutz")
+    def privacy():
+        return render_template("datenschutz.html", **legal(page="datenschutz"))
+
+    @app.get("/nutzungsbedingungen")
+    def terms():
+        return render_template("nutzungsbedingungen.html", **legal(page="nutzungsbedingungen"))
+
+    @app.get("/lizenzen")
+    def licences():
+        return render_template("lizenzen.html", **legal(page="lizenzen", components=components()))
+
+    @app.get("/lizenz.txt")
+    def licence_text():
+        return send_file(LICENSE, mimetype="text/plain", max_age=3600)
+
+    @app.get("/quellcode.tar.gz")
+    def source():
+        return Response(source_archive(), mimetype="application/gzip", headers={
+            "Content-Disposition": f'attachment; filename="pdf-forms-{__version__}-quellcode.tar.gz"'})
+
     @app.get("/api/session")
     def get_session():
+        # A cookie with the CSRF token and, after the first upload, the
+        # session id. The session itself starts with the first upload.
+        session.permanent = True
         if "csrf" not in session:
             session["csrf"] = secrets.token_urlsafe(24)
-        authenticated = store.touch(session.get("sid"))
-        if not authenticated:
+        expired = "sid" in session and not store.touch(session["sid"])
+        if expired:
             session.pop("sid", None)
         return jsonify({
-            "authenticated": authenticated,
             "csrf": session["csrf"],
+            "expired": expired,
+            "documents": store.count(session.get("sid")),
             "limits": {"upload_mb": config.max_upload_mb, "pages": config.max_pages, "minutes": config.session_minutes},
         })
 
-    @app.post("/api/login")
-    def login():
-        key = request.remote_addr or "unknown"
-        if limiter.blocked(key):
-            raise errors.too_many_attempts()
-        password = payload().get("password")
-        if not isinstance(password, str) or not check_password_hash(config.password_hash, password):
-            limiter.fail(key)
-            raise errors.bad_password()
-        limiter.reset(key)
-        store.end_session(session.get("sid"))
-        session.clear()
-        session.permanent = True
-        session["sid"] = store.new_session()
-        session["csrf"] = secrets.token_urlsafe(24)
-        return jsonify({"authenticated": True, "csrf": session["csrf"]})
-
-    @app.post("/api/logout")
-    def logout():
-        store.end_session(session.get("sid"))
-        session.clear()
-        session["csrf"] = secrets.token_urlsafe(24)
-        return jsonify({"authenticated": False, "csrf": session["csrf"]})
+    @app.post("/api/session/end")
+    def end_session():
+        store.end_session(session.pop("sid", None))
+        return jsonify({"ended": True})
 
     @app.post("/api/documents")
     def upload():
+        check_limit()
         file = request.files.get("file")
         if file is None or not file.filename:
             raise errors.no_file()
-        entry = store.create(sid(), clean_filename(file.filename))
+        owner = sid() if store.touch(sid()) else secrets.token_urlsafe(24)
+        entry = store.create(owner, clean_filename(file.filename))
+        session["sid"] = owner
+        session.permanent = True
+        limiter.add(client())
         try:
             file.save(entry.original)
             with pdfdoc.PDF_LOCK:
@@ -353,6 +460,7 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
     @app.post("/api/documents/<doc_id>/fill")
     def fill_document(doc_id: str):
         entry = entry_for(doc_id)
+        check_limit()
         data = payload()
         with entry.lock:
             values = fill.prepare(entry.analysis.fields, data.get("values") or {})
@@ -364,6 +472,7 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
             except (pymupdf.FileDataError, pymupdf.mupdf.FzErrorBase, RuntimeError, ValueError):
                 log.exception("Ausfüllen eines Dokuments fehlgeschlagen")
                 raise errors.unreadable_pdf() from None
+            limiter.add(client())
             entry.filled_name = f"{entry.name}_ausgefuellt.pdf"
             return jsonify({"name": entry.filled_name, "url": f"/api/documents/{entry.id}/download"})
 

@@ -3,25 +3,38 @@
 from __future__ import annotations
 
 import io
+import tarfile
 import time
+from importlib import metadata
 
 import pymupdf
 import pytest
-from werkzeug.security import generate_password_hash
 
-from helpers import FIXTURES
+from helpers import FIXTURES, ROOT
 from pdf_forms.config import Config
-from pdf_forms.web import clean_filename, create_app
+from pdf_forms.web import RateLimiter, clean_filename, create_app
 
-PASSWORD = "ein gutes Passwort"
 SRC = FIXTURES / "acroform.pdf"
+SAMPLES = ROOT / "pdf_forms" / "static" / "beispiele"
+
+
+def make_config(tmp_path, **changes) -> Config:
+    settings = dict(secret_key="test-key", work_dir=str(tmp_path / "work"), max_upload_mb=2, max_pages=5,
+                    operator_name="Erika Muster", operator_address="Musterweg 1, 8000 Zürich",
+                    operator_email="kontakt@example.org")
+    settings.update(changes)
+    return Config(**settings)
+
+
+def make_app(tmp_path, **changes):
+    app = create_app(make_config(tmp_path, **changes), sweeper=False)
+    app.extensions["pdf_forms"]["store"].min_free_bytes = 0
+    return app
 
 
 @pytest.fixture
 def app(tmp_path):
-    config = Config(password_hash=generate_password_hash(PASSWORD), secret_key="test-key",
-                    work_dir=str(tmp_path / "work"), max_upload_mb=2, max_pages=5)
-    app = create_app(config, sweeper=False)
+    app = make_app(tmp_path)
     yield app
     app.extensions["pdf_forms"]["store"].clear()
 
@@ -34,21 +47,17 @@ def store(app):
 class Browser:
     """A test client that handles the CSRF token like the page does."""
 
-    def __init__(self, app, base_url=None):
+    def __init__(self, app, base_url=None, address="192.0.2.10"):
         self.client = app.test_client()
+        self.client.environ_base["REMOTE_ADDR"] = address
         if base_url:
             self.client.environ_base["wsgi.url_scheme"] = "https"
         self.base_url = base_url
-        self.csrf = self.client.get("/api/session", base_url=base_url).get_json()["csrf"]
+        self.first = self.client.get("/api/session", base_url=base_url)
+        self.csrf = self.first.get_json()["csrf"]
 
     def _headers(self):
         return {"X-CSRF-Token": self.csrf}
-
-    def login(self, password=PASSWORD):
-        response = self.client.post("/api/login", json={"password": password}, headers=self._headers())
-        if response.status_code == 200:
-            self.csrf = response.get_json()["csrf"]
-        return response
 
     def get(self, url):
         return self.client.get(url)
@@ -82,9 +91,7 @@ class Browser:
 
 @pytest.fixture
 def browser(app):
-    b = Browser(app)
-    assert b.login().status_code == 200
-    return b
+    return Browser(app)
 
 
 def ids(doc):
@@ -96,44 +103,97 @@ def ids(doc):
 def test_page_and_health_are_public(app):
     client = app.test_client()
     page = client.get("/")
-    assert page.status_code == 200 and "PDF-Formulare ausfüllen" in page.get_data(as_text=True)
+    html = page.get_data(as_text=True)
+    assert page.status_code == 200 and "PDF-Formulare ausfüllen" in html
+    for link in ("/impressum", "/datenschutz", "/nutzungsbedingungen", "/lizenzen"):
+        assert f'href="{link}" target="_blank" rel="noopener"' in html
     assert client.get("/healthz").get_json() == {"status": "ok"}
     assert client.get("/static/js/app.js").status_code == 200
 
 
-def test_api_needs_a_login(app):
+def test_no_login_but_documents_need_the_session_of_their_upload(app):
     b = Browser(app)
-    for response in (b.get("/api/documents/abc"), b.upload(SRC.read_bytes()), b.post("/api/documents/abc/fill", json={})):
+    for response in (b.get("/api/documents/abc"), b.post("/api/documents/abc/fill", json={})):
         assert response.status_code == 401
-        assert response.get_json()["error"] == {"code": "unauthenticated", "message": "Bitte melden Sie sich an."}
+        assert response.get_json()["error"]["code"] == "session_expired"
+    assert b.upload(SRC.read_bytes()).status_code == 201
 
 
-def test_wrong_password_and_rate_limit(app):
+def test_visitors_who_only_look_leave_nothing_on_the_server(app, store):
+    for _ in range(3):
+        b = Browser(app)
+        assert b.first.get_json()["documents"] == 0
+    assert store.stats() == {"sessions": 0, "documents": 0}
+
+
+def test_uploads_are_limited_per_address(tmp_path):
+    app = make_app(tmp_path, limit_per_hour=2)
     b = Browser(app)
-    for _ in range(5):
-        response = b.login("falsch")
-        assert response.status_code == 401
-        assert response.get_json()["error"]["message"] == "Das Passwort ist falsch."
-    blocked = b.login(PASSWORD)
-    assert blocked.status_code == 429
-    assert blocked.get_json()["error"]["code"] == "too_many_attempts"
-    assert not b.get("/api/session").get_json()["authenticated"]
+    # a file that is not a PDF counts as well
+    assert b.upload(b"kein PDF").get_json()["error"]["code"] == "not_pdf"
+    assert b.upload(SRC.read_bytes()).status_code == 201
+    blocked = b.upload(SRC.read_bytes())
+    assert blocked.status_code == 429 and blocked.get_json()["error"]["code"] == "too_many_requests"
+    # another address is not affected
+    assert Browser(app, address="198.51.100.7").upload(SRC.read_bytes()).status_code == 201
+
+
+def test_limit_counts_uploads_and_successful_fills(tmp_path):
+    app = make_app(tmp_path, limit_per_hour=2)
+    b = Browser(app)
+    doc = b.document(SAMPLES.joinpath("beispiel-mit-formularfeldern.pdf").read_bytes())
+    # a fill that fails validation does not count
+    assert b.post(f"/api/documents/{doc['id']}/fill", json={"values": {}}).status_code == 422
+    ids = {f["label"]: f["id"] for f in doc["fields"]}
+    values = {ids["Vorname"]: "Jürg", ids["Nachname"]: "Müller", ids["Ich akzeptiere die Kursbedingungen"]: True}
+    assert b.post(f"/api/documents/{doc['id']}/fill", json={"values": values}).status_code == 200
+    blocked = b.post(f"/api/documents/{doc['id']}/fill", json={"values": values})
+    assert blocked.status_code == 429 and "2 Uploads" in blocked.get_json()["error"]["message"]
+    assert b.upload(SRC.read_bytes()).status_code == 429
+
+
+def test_limiter_forgets_addresses():
+    limiter = RateLimiter(2, window=0.05)
+    limiter.add("a")
+    limiter.add("a")
+    assert not limiter.allowed("a") and limiter.allowed("b")
+    time.sleep(0.1)
+    assert limiter.allowed("a")
+    limiter.add("b")
+    assert len(limiter) == 1
+
+
+def test_all_visitors_together_have_a_limit(tmp_path):
+    app = make_app(tmp_path, max_documents=1)
+    first, second = Browser(app), Browser(app, address="198.51.100.7")
+    assert first.document()["state"] == "ready"
+    busy = second.upload(SRC.read_bytes())
+    assert busy.status_code == 503 and busy.get_json()["error"]["code"] == "busy"
+    assert first.post("/api/session/end", json={}).status_code == 200
+    assert second.upload(SRC.read_bytes()).status_code == 201
+
+
+def test_uploads_stop_when_the_disk_is_nearly_full(app, browser, store):
+    store.min_free_bytes = 1 << 62
+    response = browser.upload(SRC.read_bytes())
+    assert response.status_code == 503 and response.get_json()["error"]["code"] == "busy"
+    assert list(store.work_dir.iterdir()) == []
 
 
 def test_changing_requests_need_the_csrf_token(app, browser):
     response = browser.client.post("/api/documents", data={"file": (io.BytesIO(SRC.read_bytes()), "a.pdf")},
                                    content_type="multipart/form-data")
     assert response.status_code == 403 and response.get_json()["error"]["code"] == "bad_csrf"
-    fresh = app.test_client()
-    assert fresh.post("/api/login", json={"password": PASSWORD}).status_code == 403
+    # without any cookie the session has expired
+    fresh = app.test_client().post("/api/session/end", json={})
+    assert fresh.status_code == 401 and fresh.get_json()["error"]["code"] == "session_expired"
 
 
 def test_session_cookie_and_security_headers(app):
     b = Browser(app)
-    response = b.login()
-    cookie = response.headers["Set-Cookie"]
-    assert "HttpOnly" in cookie and "SameSite=Lax" in cookie and "Secure" not in cookie
-    assert PASSWORD not in cookie
+    cookie = b.first.headers["Set-Cookie"]
+    assert cookie.startswith("pdf_forms=")
+    assert "HttpOnly" in cookie and "SameSite=Lax" in cookie and "Secure" not in cookie and "Expires=" in cookie
     page = b.get("/")
     assert page.headers["X-Content-Type-Options"] == "nosniff"
     assert page.headers["X-Frame-Options"] == "DENY"
@@ -143,15 +203,64 @@ def test_session_cookie_and_security_headers(app):
 
 
 def test_secure_cookie_when_served_over_https(tmp_path):
-    config = Config(password_hash=generate_password_hash(PASSWORD), secret_key="k", work_dir=str(tmp_path / "w"),
-                    https=True)
-    app = create_app(config, sweeper=False)
+    app = make_app(tmp_path, https=True)
     url = "https://formulare.example"
     b = Browser(app, base_url=url)
-    response = b.client.post("/api/login", json={"password": PASSWORD}, headers=b._headers(), base_url=url)
-    assert response.status_code == 200
-    assert "Secure" in response.headers["Set-Cookie"]
+    assert "Secure" in b.first.headers["Set-Cookie"]
     assert "max-age" in b.client.get("/", base_url=url).headers["Strict-Transport-Security"]
+
+
+# ------------------------------------------------------------- legal pages
+
+def test_legal_notice_names_the_operator_and_escapes_it(tmp_path):
+    app = make_app(tmp_path, operator_name="Erika <b>Muster</b>")
+    html = app.test_client().get("/impressum").get_data(as_text=True)
+    assert "Erika &lt;b&gt;Muster&lt;/b&gt;" in html and "<b>Muster" not in html
+    assert "Musterweg 1, 8000 Zürich" in html and 'href="mailto:kontakt@example.org"' in html
+
+
+def test_privacy_policy_matches_the_settings(tmp_path):
+    app = make_app(tmp_path, session_minutes=45, limit_per_hour=20)
+    html = app.test_client().get("/datenschutz").get_data(as_text=True)
+    assert "Erika Muster" in html and "spätestens 45 Minuten" in html and "höchstens 20 pro Stunde" in html
+    # the cookie named in the text is the one the app sets
+    assert f"«{app.config['SESSION_COOKIE_NAME']}»" in html
+    assert "Cloudflare" not in html
+    with_cdn = make_app(tmp_path, cloudflare=True).test_client().get("/datenschutz").get_data(as_text=True)
+    assert "Cloudflare, Inc. (USA)" in with_cdn and "ausser an Cloudflare" in with_cdn
+
+
+def test_terms_and_licences(app):
+    client = app.test_client()
+    terms = client.get("/nutzungsbedingungen").get_data(as_text=True)
+    assert "Erika Muster" in terms and "grobfahrlässig" in terms
+    licences = client.get("/lizenzen").get_data(as_text=True)
+    assert "GNU Affero General Public License" in licences and 'href="/quellcode.tar.gz"' in licences
+    assert f"<td>{metadata.version('pymupdf')}</td>" in licences
+    text = client.get("/lizenz.txt")
+    assert text.mimetype == "text/plain" and "GNU AFFERO GENERAL PUBLIC LICENSE" in text.get_data(as_text=True)
+
+
+def test_source_archive_holds_the_running_code(app):
+    response = app.test_client().get("/quellcode.tar.gz")
+    assert response.status_code == 200 and "attachment" in response.headers["Content-Disposition"]
+    with tarfile.open(fileobj=io.BytesIO(response.data), mode="r:gz") as tar:
+        names = tar.getnames()
+        assert tar.extractfile("pdf-forms/pdf_forms/web.py").read() == (ROOT / "pdf_forms" / "web.py").read_bytes()
+    for needed in ("pdf-forms/LICENSE", "pdf-forms/deploy/install.sh", "pdf-forms/requirements.txt",
+                   "pdf-forms/pdf_forms/templates/datenschutz.html", "pdf-forms/pdf_forms/static/js/app.js",
+                   "pdf-forms/scripts/make_samples.py", "pdf-forms/tests/fixtures/make_fixtures.py"):
+        assert needed in names
+    assert not [n for n in names if "__pycache__" in n or "pytest_cache" in n or n.endswith((".pyc", "config.json"))]
+
+
+def test_sample_pdfs_can_be_downloaded_and_filled(browser):
+    for name in ("beispiel-mit-formularfeldern.pdf", "beispiel-ohne-formularfelder.pdf"):
+        response = browser.get(f"/static/beispiele/{name}")
+        assert response.status_code == 200 and response.mimetype == "application/pdf"
+        doc = browser.document(response.data, name)
+        assert doc["state"] == "ready" and len(doc["fields"]) >= 10
+        response.close()
 
 
 # ---------------------------------------------------------------- documents
@@ -262,7 +371,7 @@ def test_pdf_without_fields_is_ready_with_a_notice(browser):
 def test_documents_belong_to_one_session(app, browser):
     doc = browser.document()
     other = Browser(app)
-    assert other.login().status_code == 200
+    other.document()
     for response in (
         other.get(f"/api/documents/{doc['id']}"),
         other.get(f"/api/documents/{doc['id']}/pages/0"),
@@ -274,12 +383,14 @@ def test_documents_belong_to_one_session(app, browser):
     assert browser.get(f"/api/documents/{doc['id']}").status_code == 200
 
 
-def test_logout_deletes_the_files(browser, store):
+def test_ending_the_session_deletes_the_files(browser, store):
     doc = browser.document()
     assert (store.work_dir / doc["id"] / "original.pdf").exists()
-    assert browser.post("/api/logout", json={}).status_code == 200
+    assert browser.get("/api/session").get_json()["documents"] == 1
+    assert browser.post("/api/session/end", json={}).status_code == 200
     assert list(store.work_dir.iterdir()) == []
     assert browser.get(f"/api/documents/{doc['id']}").status_code == 401
+    assert browser.get("/api/session").get_json()["documents"] == 0
 
 
 def test_idle_sessions_expire_and_their_files_are_deleted(browser, store):
@@ -304,7 +415,7 @@ def test_work_directory_is_emptied_on_start(tmp_path):
     stale.mkdir(parents=True)
     (stale / "original.pdf").write_bytes(b"x")
     (work / "keep.txt").write_text("not ours")
-    create_app(Config(password_hash="x", secret_key="k", work_dir=str(work)), sweeper=False)
+    create_app(make_config(tmp_path, work_dir=str(work)), sweeper=False)
     assert not stale.exists() and (work / "keep.txt").exists()
 
 
@@ -328,13 +439,22 @@ def test_positions_that_are_not_numbers_are_refused(browser):
     assert response.status_code == 400
 
 
-def test_request_without_a_session_cookie_asks_for_a_login(app):
+def test_request_without_a_session_cookie_reports_the_expiry(app):
     response = app.test_client().post("/api/documents/abc/fill", json={"values": {}})
-    assert response.status_code == 401 and response.get_json()["error"]["code"] == "unauthenticated"
+    assert response.status_code == 401 and response.get_json()["error"]["code"] == "session_expired"
+
+
+def test_session_reports_its_expiry_once(browser, store):
+    browser.document()
+    store.idle_seconds = 0.01
+    time.sleep(0.05)
+    first = browser.get("/api/session").get_json()
+    assert first["expired"] is True and first["documents"] == 0
+    assert browser.get("/api/session").get_json()["expired"] is False
 
 
 def test_csrf_token_outside_ascii_is_refused_not_a_crash(browser):
-    response = browser.client.post("/api/logout", json={}, headers={"X-CSRF-Token": "schlüssel"})
+    response = browser.client.post("/api/session/end", json={}, headers={"X-CSRF-Token": "schlüssel"})
     assert response.status_code == 403 and response.get_json()["error"]["code"] == "bad_csrf"
 
 
@@ -343,6 +463,7 @@ def test_asking_for_the_session_keeps_it_alive(browser, store):
     store.idle_seconds = 0.5
     for _ in range(4):
         time.sleep(0.2)
-        assert browser.get("/api/session").get_json()["authenticated"]
+        state = browser.get("/api/session").get_json()
+        assert state["expired"] is False and state["documents"] == 1
     store.sweep()
     assert browser.get(f"/api/documents/{doc['id']}").status_code == 200

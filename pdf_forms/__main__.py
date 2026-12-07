@@ -1,14 +1,16 @@
-"""Command line: python -m pdf_forms serve | set-password | configure"""
+"""Command line: python -m pdf_forms serve | configure"""
 
 from __future__ import annotations
 
 import argparse
-import getpass
 import logging
+import re
 import signal
 import sys
 
 from . import __version__, config as configuration
+
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _serve(args) -> int:
@@ -18,8 +20,8 @@ def _serve(args) -> int:
         print(f"Die Konfiguration kann nicht gelesen werden: {exc}", file=sys.stderr)
         return 2
     if not config.ready:
-        print("Es ist noch kein Passwort gesetzt. Bitte zuerst «python -m pdf_forms set-password» ausführen.",
-              file=sys.stderr)
+        print("Es fehlen Angaben in der Konfiguration: " + ", ".join(config.missing) + ". "
+              "Sie werden mit «python -m pdf_forms configure» gesetzt, siehe «configure --help».", file=sys.stderr)
         return 2
     if args.host:
         config.host = args.host
@@ -44,6 +46,7 @@ def _serve(args) -> int:
     if config.trusted_proxy:
         options.update(
             trusted_proxy=config.trusted_proxy,
+            trusted_proxy_count=config.trusted_proxy_count,
             trusted_proxy_headers={"x-forwarded-for", "x-forwarded-proto", "x-forwarded-host"},
             clear_untrusted_proxy_headers=True,
         )
@@ -58,26 +61,9 @@ def _serve(args) -> int:
     return 0
 
 
-def _set_password(args) -> int:
-    if sys.stdin.isatty():
-        password = getpass.getpass("Neues Passwort: ")
-        if password != getpass.getpass("Passwort wiederholen: "):
-            print("Die beiden Eingaben stimmen nicht überein.", file=sys.stderr)
-            return 1
-    else:
-        password = sys.stdin.readline().rstrip("\r\n")
-    try:
-        path = configuration.set_password(password, args.config)
-    except (ValueError, OSError) as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-    print(f"Passwort gespeichert in {path}.")
-    return 0
-
-
 def _configure(args) -> int:
     """Change settings in the configuration file and print the result. The
-    password hash and the cookie key are never printed."""
+    cookie key is created when the file is first written and never printed."""
     try:
         config = configuration.load(args.config)
     except (ValueError, OSError) as exc:
@@ -89,14 +75,31 @@ def _configure(args) -> int:
         "port": args.port,
         "https": None if args.https is None else args.https == "yes",
         "trusted_proxy": args.trusted_proxy,
+        "trusted_proxy_count": args.trusted_proxy_count,
+        "operator_name": None if args.operator_name is None else " ".join(args.operator_name.split()),
+        "operator_address": None if args.operator_address is None else " ".join(args.operator_address.split()),
+        "operator_email": None if args.operator_email is None else args.operator_email.strip(),
+        "cloudflare": None if args.cloudflare is None else args.cloudflare == "yes",
     }
     changes = {name: value for name, value in changes.items() if value is not None}
     if "port" in changes and not 1 <= changes["port"] <= 65535:
         print("Der Port muss zwischen 1 und 65535 liegen.", file=sys.stderr)
         return 1
+    if "trusted_proxy_count" in changes and not 1 <= changes["trusted_proxy_count"] <= 5:
+        print("--trusted-proxy-count muss zwischen 1 und 5 liegen.", file=sys.stderr)
+        return 1
+    email = changes.get("operator_email")
+    if email is not None and not _EMAIL.match(email):
+        print(f"«{email}» ist keine gültige E-Mail-Adresse.", file=sys.stderr)
+        return 1
+    for name in ("operator_name", "operator_address"):
+        if changes.get(name) == "":
+            print(f"{name} darf nicht leer sein.", file=sys.stderr)
+            return 1
     if changes:
         for name, value in changes.items():
             setattr(config, name, value)
+        configuration.ensure_secret_key(config)
         try:
             configuration.save(config, args.config)
         except OSError as exc:
@@ -107,7 +110,12 @@ def _configure(args) -> int:
     print(f"port={config.port}")
     print(f"https={'yes' if config.https else 'no'}")
     print(f"trusted_proxy={config.trusted_proxy}")
-    print(f"password={'yes' if config.ready else 'no'}")
+    print(f"trusted_proxy_count={config.trusted_proxy_count}")
+    print(f"operator_name={config.operator_name}")
+    print(f"operator_address={config.operator_address}")
+    print(f"operator_email={config.operator_email}")
+    print(f"cloudflare={'yes' if config.cloudflare else 'no'}")
+    print(f"ready={'yes' if config.ready else 'no'}")
     return 0
 
 
@@ -120,9 +128,6 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--host", help="Adresse, an die der Server gebunden wird")
     serve.add_argument("--port", type=int, help="Port des Servers")
     serve.set_defaults(run=_serve)
-    password = sub.add_parser("set-password", help="Anmeldepasswort setzen")
-    password.add_argument("--config", help="Pfad zur Konfigurationsdatei")
-    password.set_defaults(run=_set_password)
     configure = sub.add_parser("configure", help="Einstellungen anzeigen und ändern")
     configure.add_argument("--config", help="Pfad zur Konfigurationsdatei")
     configure.add_argument("--work-dir", help="Ordner für hochgeladene und erzeugte PDFs")
@@ -131,6 +136,13 @@ def main(argv: list[str] | None = None) -> int:
     configure.add_argument("--https", choices=("yes", "no"),
                            help="yes, wenn die Seite über HTTPS erreicht wird (Cookies nur über HTTPS)")
     configure.add_argument("--trusted-proxy", help="Adresse des Reverse Proxy, leer für keinen")
+    configure.add_argument("--trusted-proxy-count", type=int,
+                           help="Anzahl Proxys hintereinander, 2 für Cloudflare vor dem eigenen Reverse Proxy")
+    configure.add_argument("--operator-name", help="Name des Betreibers für Impressum und Datenschutzerklärung")
+    configure.add_argument("--operator-address", help="Postadresse des Betreibers, zum Beispiel «Strasse 1, 8000 Ort»")
+    configure.add_argument("--operator-email", help="E-Mail-Adresse für Anfragen")
+    configure.add_argument("--cloudflare", choices=("yes", "no"),
+                           help="yes, wenn die Seite über Cloudflare erreicht wird (steht dann in der Datenschutzerklärung)")
     configure.set_defaults(run=_configure)
     args = parser.parse_args(argv)
     return args.run(args)

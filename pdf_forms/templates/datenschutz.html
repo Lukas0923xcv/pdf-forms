@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Datenschutz{% endblock %}
+{% block content %}
+<h1>Datenschutzerklärung</h1>
+<p class="hint">Stand: Dezember 2026</p>
+
+<h2>Verantwortlich</h2>
+{% include "operator.html" %}
+<p>Anfragen zum Datenschutz richten Sie an diese E-Mail-Adresse.</p>
+
+<h2>Was diese Seite bearbeitet</h2>
+<p>Die Seite füllt PDF-Formulare aus. Dafür bearbeitet sie die PDFs, die Sie hochladen, und die Angaben, die Sie ins Formular eintragen. Beides kann Personendaten enthalten, je nach Formular auch besonders schützenswerte, zum Beispiel Angaben zur Gesundheit. Laden Sie nur Dokumente hoch, die Sie bearbeiten dürfen.</p>
+
+<h2>Hochgeladene PDFs und Ihre Eingaben</h2>
+<p>Das hochgeladene PDF wird auf dem Server dieser Seite gespeichert, nach Formularfeldern durchsucht und für die Vorschau in Bilder umgerechnet.</p>
+<p>Was Sie ins Formular eintragen, bleibt in Ihrem Browser, bis Sie «PDF erstellen» wählen. Dann gehen die Angaben an den Server, der damit das ausgefüllte PDF erzeugt. Separat gespeichert werden sie nicht. Sie stehen nur im erzeugten PDF.</p>
+<p>Gelöscht werden das hochgeladene PDF, die Vorschaubilder und das ausgefüllte PDF</p>
+<ul>
+  <li>sofort, wenn Sie «Dateien löschen» wählen, und für das jeweilige PDF bei «Neues PDF»,</li>
+  <li>spätestens {{ minutes }} Minuten nach Ihrer letzten Aktivität auf der Seite,</li>
+  <li>bei jedem Neustart des Dienstes.</li>
+</ul>
+<p>Die Dateien werden nicht ausgewertet, nicht weiterverwendet und {% if cloudflare %}ausser an Cloudflare (siehe unten) {% endif %}an niemanden weitergegeben.</p>
+
+<h2>IP-Adresse und Protokolle</h2>
+<p>Bei jedem Aufruf übermittelt Ihr Browser technische Angaben, darunter Ihre IP-Adresse. Die Anwendung verwendet die IP-Adresse nur, um die Uploads und erstellten PDFs pro Adresse zu zählen (höchstens {{ limit_per_hour }} pro Stunde). Das schützt den Dienst vor Missbrauch. Die Zählung liegt nur im Arbeitsspeicher und ist nach einer Stunde vergessen. In ihr Protokoll schreibt die Anwendung weder IP-Adressen noch Dateinamen noch Formularinhalte.</p>
+<p>Vor der Anwendung steht ein Webserver, der die verschlüsselte Verbindung herstellt (Reverse Proxy). Er protokolliert Aufrufe mit IP-Adresse, Zeitpunkt, aufgerufener Adresse und Browserkennung. Diese Protokolle dienen dem Betrieb und der Sicherheit und werden gelöscht, sobald sie dafür nicht mehr gebraucht werden.</p>
+
+<h2>Cookies</h2>
+<p>Die Anwendung setzt ein einziges Cookie namens «pdf_forms». Es enthält eine zufällige Kennung Ihrer Sitzung und ein Sicherheitsmerkmal gegen gefälschte Anfragen. Ohne dieses Cookie funktioniert die Seite nicht. Es läuft {{ minutes }} Minuten nach Ihrer letzten Aktivität ab.</p>
+<p>Es gibt keine Analyse- oder Werbe-Cookies und kein Tracking. Die Seite lädt keine Inhalte von anderen Servern, also keine fremden Schriften, Skripte oder Bilder.</p>
+
+{% if cloudflare %}
+<h2>Cloudflare</h2>
+<p>Die Seite wird über das Netzwerk von Cloudflare, Inc. (USA) ausgeliefert. Alle Anfragen und Antworten laufen über Server von Cloudflare, auch die hochgeladenen PDFs, Ihre Eingaben und die erzeugten PDFs. Cloudflare entschlüsselt die Verbindung dafür und erhält Ihre IP-Adresse und technische Angaben zu Ihrem Browser. Cloudflare kann eigene Cookies setzen, etwa zur Abwehr automatisierter Zugriffe. Die Daten können dabei auch in den USA und in anderen Ländern bearbeitet werden. Einzelheiten stehen in der <a href="https://www.cloudflare.com/privacypolicy/">Datenschutzerklärung von Cloudflare</a>.</p>
+{% endif %}
+
+<h2>Rechtsgrundlage für Besuchende aus der EU und dem EWR</h2>
+<p>Die Bearbeitung der PDFs und Ihrer Eingaben dient der Ausführung Ihres Auftrags, das Formular auszufüllen (Art. 6 Abs. 1 lit. b DSGVO). Die Zählung pro IP-Adresse und die Protokolle beruhen auf dem berechtigten Interesse an einem sicheren Betrieb (Art. 6 Abs. 1 lit. f DSGVO).</p>
+
+<h2>Ihre Rechte</h2>
+<p>Sie können Auskunft über Ihre Daten verlangen sowie deren Berichtigung oder Löschung. Wer sich in der EU oder im EWR aufhält, kann zudem die Einschränkung der Bearbeitung und die Herausgabe der Daten verlangen und der Bearbeitung widersprechen. Da die Dateien spätestens {{ minutes }} Minuten nach der letzten Aktivität gelöscht werden, liegen zu einer Anfrage meist keine Daten mehr vor.</p>
+<p>Sie können sich beim Eidgenössischen Datenschutz- und Öffentlichkeitsbeauftragten (<a href="https://www.edoeb.admin.ch">edoeb.admin.ch</a>) beschweren, aus der EU oder dem EWR bei der Datenschutzbehörde Ihres Landes.</p>
+
+<h2>Änderungen</h2>
+<p>Diese Erklärung wird angepasst, wenn sich die Seite ändert. Es gilt die hier veröffentlichte Fassung.</p>
+{% endblock %}

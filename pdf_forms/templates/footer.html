@@ -1,0 +1,11 @@
+{#- Links on every page. In the app they open a new tab, so that an open
+    form keeps its entries. -#}
+{%- set target = ' target="_blank" rel="noopener"' if new_tab else '' %}
+<footer class="legal">
+  <nav aria-label="Rechtliches">
+    <a href="/impressum"{{ target | safe }}>Impressum</a>
+    <a href="/datenschutz"{{ target | safe }}>Datenschutz</a>
+    <a href="/nutzungsbedingungen"{{ target | safe }}>Nutzungsbedingungen</a>
+    <a href="/lizenzen"{{ target | safe }}>Quellcode und Lizenzen</a>
+  </nav>
+</footer>
