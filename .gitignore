@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# local configuration with password hash and secret key
+config.json
+
+# working data
+/work/
+*.log
+.DS_Store
