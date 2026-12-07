@@ -84,10 +84,16 @@ class Tool:
 
 TOOLS = {
     "pdf-to-word": Tool((".pdf",), ".docx"),
-    "word-to-pdf": Tool(tuple(convert.OFFICE_TYPES), ".pdf"),
+    "office-to-pdf": Tool(tuple(convert.OFFICE_TYPES), ".pdf"),
     "images-to-pdf": Tool(convert.IMAGE_TYPES, ".pdf", max_files=50),
     "merge": Tool((".pdf",), "_zusammengefuegt.pdf", max_files=20, min_files=2),
     "pdf-to-images": Tool((".pdf",), "_seiten.zip"),
+    "page-numbers": Tool((".pdf",), "_nummeriert.pdf"),
+    "watermark": Tool((".pdf",), "_wasserzeichen.pdf"),
+    "split": Tool((".pdf",), "_teile.zip"),
+    "protect": Tool((".pdf",), "_geschuetzt.pdf"),
+    "unlock": Tool((".pdf",), "_entsperrt.pdf"),
+    "clean": Tool((".pdf",), "_bereinigt.pdf"),
 }
 
 _SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
@@ -214,6 +220,8 @@ def describe(entry: Entry) -> dict:
             data["error"] = entry.error
         elif entry.state == "ready" and entry.kind == "job":
             data["result"] = {"name": entry.filled_name, "url": f"/api/documents/{entry.id}/download"}
+            if entry.report:
+                data["report"] = entry.report
         elif entry.state == "ready" and entry.kind == "pages":
             data["pages"] = entry.page_sizes
         return data
@@ -263,7 +271,7 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
     job_slots = threading.BoundedSemaphore(2)
     available = {
         "pdf-to-word": convert.pdf_to_word_available(),
-        "word-to-pdf": convert.office_binary() is not None,
+        "office-to-pdf": convert.office_binary() is not None,
     }
     stop = threading.Event()
     app.extensions["pdf_forms"] = {"store": store, "limiter": limiter, "stop": stop, "config": config}
@@ -332,16 +340,18 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
         limiter.add(client())
         return entry
 
-    def convert_now(entry: Entry, tool: str, inputs: list[Path], options: dict | None = None) -> None:
+    def convert_now(entry: Entry, tool: str, inputs: list[Path], options: dict | None = None) -> dict:
         with job_slots:
             if not entry.dir.exists():
-                return      # deleted while waiting
-            jobs.run(entry.dir, tool, inputs, entry.result, options=options, max_pages=config.max_pages,
-                     started=lambda process: setattr(entry, "process", process))
+                return {}   # deleted while waiting
+            return jobs.run(entry.dir, tool, inputs, entry.result, options=options, max_pages=config.max_pages,
+                            started=lambda process: setattr(entry, "process", process))
 
     def run_job(entry: Entry, tool: str, inputs: list[Path], options: dict) -> None:
         try:
-            convert_now(entry, tool, inputs, options)
+            report = convert_now(entry, tool, inputs, options)
+            if report.get("removed") is not None:
+                entry.report = {"removed": report["removed"]}
             entry.state = "ready" if entry.result and entry.result.exists() else "error"
             if entry.state == "error":
                 entry.error = errors.conversion_failed().to_dict()
@@ -537,11 +547,19 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
             if spec.accept == (".pdf",):
                 suffix = ".pdf"     # the content is checked, not the name
             elif suffix not in spec.accept:
-                raise errors.not_office() if tool == "word-to-pdf" else errors.not_image()
+                raise errors.not_office() if tool == "office-to-pdf" else errors.not_image()
             suffixes.append(suffix)
         options = {}
         if tool == "images-to-pdf":
             options["page"] = "image" if request.form.get("page") == "image" else "a4"
+        name = clean_filename(files[0].filename, "dokument")
+        result = spec.result
+        if tool in convert.OPTION_PARSERS:
+            form = request.form.to_dict()
+            form["name"] = name
+            options = convert.OPTION_PARSERS[tool](form)
+        if tool == "split" and convert.split_parts(options) == 1:
+            result = "_auszug.pdf"
         entry = new_entry(files[0].filename, "job", "dokument")
         entry.state = "working"
         try:
@@ -553,8 +571,8 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
         except BaseException:
             store.remove(entry)
             raise
-        entry.result = entry.dir / ("ergebnis" + suffix_of(spec.result))
-        entry.filled_name = entry.name + spec.result
+        entry.result = entry.dir / ("ergebnis" + suffix_of(result))
+        entry.filled_name = entry.name + result
         threading.Thread(target=run_job, args=(entry, tool, inputs, options), name="job", daemon=True).start()
         return jsonify(describe(entry)), 201
 

@@ -54,7 +54,7 @@ def run(browser, tool, *items, **form):
 
 def test_session_names_the_tools_this_server_has(browser):
     tools = browser.first.get_json()["tools"]
-    assert tools == {"pdf-to-word": convert.pdf_to_word_available(), "word-to-pdf": convert.office_binary() is not None}
+    assert tools == {"pdf-to-word": convert.pdf_to_word_available(), "office-to-pdf": convert.office_binary() is not None}
 
 
 def test_merge_and_download(browser, app):
@@ -102,7 +102,7 @@ def test_word_to_pdf(browser):
     document = docx.Document()
     document.add_paragraph("Anmeldung zum Velokurs")
     document.save(buffer)
-    job = run(browser, "word-to-pdf", (buffer.getvalue(), "Brief.docx"))
+    job = run(browser, "office-to-pdf", (buffer.getvalue(), "Brief.docx"))
     assert job["state"] == "ready" and job["result"]["name"] == "Brief.pdf"
     with pymupdf.open(stream=browser.get(job["result"]["url"]).data, filetype="pdf") as doc:
         assert "Anmeldung zum Velokurs" in doc[0].get_text()
@@ -119,10 +119,10 @@ def test_conversion_errors_reach_the_page(browser):
     ("merge", [(b"%PDF-", f"{n}.pdf") for n in range(21)], "too_many_files"),
     ("pdf-to-images", [(b"%PDF-", "a.pdf"), (b"%PDF-", "b.pdf")], "too_many_files"),
     ("images-to-pdf", [(b"GIF89a", "bild.gif")], "not_image"),
-    ("word-to-pdf", [(b"PK\x03\x04", "tabelle.xlsx")], "not_office"),
+    ("office-to-pdf", [(b"PK\x03\x04", "tabelle.numbers")], "not_office"),
 ])
 def test_requests_that_do_not_fit_the_tool(browser, app, tool, items, code):
-    if tool == "word-to-pdf" and convert.office_binary() is None:
+    if tool == "office-to-pdf" and convert.office_binary() is None:
         pytest.skip("LibreOffice is not installed")
     response = start(browser, tool, *items)
     assert response.status_code == 400 and response.get_json()["error"]["code"] == code
@@ -138,8 +138,8 @@ def test_unknown_tool_and_missing_file(browser):
 def test_tool_missing_on_this_server(tmp_path, monkeypatch):
     monkeypatch.setattr(convert, "office_binary", lambda: None)
     browser = Browser(make_app(tmp_path))
-    assert browser.first.get_json()["tools"]["word-to-pdf"] is False
-    response = start(browser, "word-to-pdf", (b"{\\rtf1 x}", "a.rtf"))
+    assert browser.first.get_json()["tools"]["office-to-pdf"] is False
+    response = start(browser, "office-to-pdf", (b"{\\rtf1 x}", "a.rtf"))
     assert response.status_code == 503 and response.get_json()["error"]["code"] == "tool_missing"
 
 
@@ -201,3 +201,95 @@ def test_clean_filename_drops_known_extensions():
     assert clean_filename("Foto.jpeg") == "Foto"
     assert clean_filename("archiv.tar.gz") == "archiv.tar.gz"
     assert clean_filename(".docx", "dokument") == "dokument"
+
+
+# ------------------------------------------------------------ tools with settings
+
+def protected_pdf(password="geheim1"):
+    buffer = io.BytesIO()
+    with pymupdf.open(FLAT) as doc:
+        doc.save(buffer, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=password, owner_pw=password)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("tool, form, message", [
+    ("watermark", {"text": ""}, "Text für das Wasserzeichen"),
+    ("page-numbers", {"start": "-3"}, "erste Seitenzahl"),
+    ("split", {"mode": "ranges", "ranges": "3-1"}, "Seitenbereich"),
+    ("protect", {"password": "abc"}, "mindestens 4 Zeichen"),
+    ("unlock", {"password": ""}, "Passwort ein"),
+])
+def test_settings_are_checked_before_anything_is_stored(browser, app, tool, form, message):
+    response = start(browser, tool, (FLAT.read_bytes(), "Kurs.pdf"), **form)
+    assert response.status_code == 400, response.get_json()
+    assert message in response.get_json()["error"]["message"]
+    assert app.extensions["pdf_forms"]["store"].stats()["documents"] == 0
+
+
+def test_page_numbers_and_watermark(browser):
+    job = run(browser, "page-numbers", (FLAT.read_bytes(), "Kurs.pdf"), style="n-von-m", position="bottom-right")
+    assert job["state"] == "ready" and job["result"]["name"] == "Kurs_nummeriert.pdf"
+    with pymupdf.open(stream=browser.get(job["result"]["url"]).data, filetype="pdf") as doc:
+        assert "1 von 2" in doc[0].get_text() and "2 von 2" in doc[1].get_text()
+    job = run(browser, "watermark", (FLAT.read_bytes(), "Kurs.pdf"), text="ENTWURF", strength="medium")
+    assert job["state"] == "ready" and job["result"]["name"] == "Kurs_wasserzeichen.pdf"
+    with pymupdf.open(stream=browser.get(job["result"]["url"]).data, filetype="pdf") as doc:
+        assert all("ENTWURF" in page.get_text() for page in doc)
+
+
+def test_split_gives_one_pdf_for_one_range_and_a_zip_otherwise(browser):
+    job = run(browser, "split", (FLAT.read_bytes(), "Kurs.pdf"), mode="ranges", ranges="2")
+    assert job["result"]["name"] == "Kurs_auszug.pdf"
+    with pymupdf.open(stream=browser.get(job["result"]["url"]).data, filetype="pdf") as doc:
+        assert doc.page_count == 1
+    job = run(browser, "split", (FLAT.read_bytes(), "Kurs.pdf"), mode="each")
+    response = browser.get(job["result"]["url"])
+    assert job["result"]["name"] == "Kurs_teile.zip" and response.mimetype == "application/zip"
+    assert zipfile.ZipFile(io.BytesIO(response.data)).namelist() == ["Kurs_seiten-1.pdf", "Kurs_seiten-2.pdf"]
+    job = run(browser, "split", (FLAT.read_bytes(), "Kurs.pdf"), mode="ranges", ranges="1, 5")
+    assert job["state"] == "error" and "nur 2 Seiten" in job["error"]["message"]
+
+
+def test_protect_then_unlock(browser):
+    job = run(browser, "protect", (FLAT.read_bytes(), "Kurs.pdf"), password="Velo2026", allow_print="1")
+    assert job["state"] == "ready" and job["result"]["name"] == "Kurs_geschuetzt.pdf"
+    locked = browser.get(job["result"]["url"]).data
+    with pymupdf.open(stream=locked, filetype="pdf") as doc:
+        assert doc.needs_pass and doc.authenticate("Velo2026")
+    assert b"Velo2026" not in locked
+
+    job = run(browser, "unlock", (locked, "Kurs_geschuetzt.pdf"), password="falsch")
+    assert job["state"] == "error" and job["error"]["code"] == "wrong_password"
+    job = run(browser, "unlock", (locked, "Kurs_geschuetzt.pdf"), password="Velo2026")
+    assert job["state"] == "ready" and job["result"]["name"] == "Kurs_geschuetzt_entsperrt.pdf"
+    with pymupdf.open(stream=browser.get(job["result"]["url"]).data, filetype="pdf") as doc:
+        assert not doc.needs_pass and doc.metadata["encryption"] is None
+
+    job = run(browser, "protect", (protected_pdf(), "a.pdf"), password="nochmal")
+    assert job["state"] == "error" and job["error"]["code"] == "encrypted_pdf"
+    restricted = io.BytesIO()
+    with pymupdf.open(FLAT) as doc:
+        doc.save(restricted, encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="x", user_pw="",
+                 permissions=pymupdf.PDF_PERM_PRINT)
+    job = run(browser, "protect", (restricted.getvalue(), "a.pdf"), password="nochmal")
+    assert job["state"] == "error" and job["error"]["code"] == "already_protected"
+
+
+def test_passwords_stay_out_of_the_work_folder(browser, tmp_path):
+    job = run(browser, "protect", (FLAT.read_bytes(), "Kurs.pdf"), password="Velo2026")
+    assert job["state"] == "ready"
+    for path in (tmp_path / "work").rglob("*"):
+        if path.is_file() and path.suffix != ".pdf":
+            assert b"Velo2026" not in path.read_bytes(), path
+
+
+def test_clean_reports_what_it_removed(browser):
+    buffer = io.BytesIO()
+    with pymupdf.open(FLAT) as doc:
+        doc.set_metadata({"author": "Jemand", "title": "Kurs"})
+        doc.save(buffer)
+    job = run(browser, "clean", (buffer.getvalue(), "Kurs.pdf"))
+    assert job["state"] == "ready" and job["result"]["name"] == "Kurs_bereinigt.pdf"
+    assert job["report"]["removed"], job
+    with pymupdf.open(stream=browser.get(job["result"]["url"]).data, filetype="pdf") as doc:
+        assert not doc.metadata["author"] and not doc.metadata["title"]

@@ -417,6 +417,23 @@ class PageWriter:
                 x += font(key).text_length(run, fontsize=line.size)
                 self.dirty = True
 
+    def mark(self, text: str, cx: float, cy: float, size: float, *, angle: float = 0.0, opacity: float = 1.0,
+             color: tuple[float, float, float] = (0.45, 0.45, 0.45)) -> None:
+        """One line centered on (cx, cy), turned by `angle` degrees so that
+        it rises to the right, partly transparent. For watermarks."""
+        text = clean_text(text)
+        plain = is_plain(text)
+        x = cx - measure(text, size) / 2
+        baseline = cy + X_CENTER * size
+        # A rotation reads the same in display and in page space.
+        morph = (self._point(cx, cy), pymupdf.Matrix(angle)) if angle else None
+        for key, run in split_runs(text):
+            self.shape.insert_text(
+                self._point(x, baseline), run, fontname=self._fontname(key, plain), fontsize=size,
+                color=color, fill_opacity=opacity, rotate=self.rotation, morph=morph)
+            x += font(key).text_length(run, fontsize=size)
+            self.dirty = True
+
     def cross(self, rect: pymupdf.Rect) -> None:
         """A centered X inside the box."""
         side = min(rect.width, rect.height)

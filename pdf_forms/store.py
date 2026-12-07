@@ -43,6 +43,7 @@ class Entry:
     filled_name: str = ""
     page_sizes: list[dict] = field(default_factory=list)   # page editor
     result: Path | None = None    # file to download, other than filled.pdf
+    report: dict = field(default_factory=dict)   # what a conversion has to tell
     process: subprocess.Popen | None = None
     created: float = field(default_factory=time.monotonic)
     lock: threading.RLock = field(default_factory=threading.RLock)

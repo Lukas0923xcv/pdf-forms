@@ -266,3 +266,9 @@ button.small { padding: 0.25rem 0.6rem; font-size: 0.875rem; }
 .page-tile.removed { opacity: 0.45; border-style: dashed; }
 .page-label { text-align: center; font-size: 0.9rem; margin: 0.4rem 0; }
 .tile-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; justify-content: center; }
+.tool-group { margin-top: 1.75rem; }
+.tool-group h2 { margin-bottom: 0; }
+.tool-group .tools { margin-top: 0.75rem; }
+.tool-options { margin: 1.25rem 0 0.5rem; max-width: 30rem; }
+.tool-options input.short { max-width: 8rem; }
+.report { margin: 0 0 1rem; padding-left: 1.25rem; overflow-wrap: anywhere; }

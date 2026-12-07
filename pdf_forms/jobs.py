@@ -41,8 +41,6 @@ def run(work: Path, tool: str, inputs: list[Path], output: Path, *, options: dic
         "max_pages": max_pages,
         "cpu_seconds": int(timeout) + 30,
     }
-    spec_path = work / "job.json"
-    spec_path.write_text(json.dumps(spec), encoding="utf-8")
     home = work / "home"
     home.mkdir(exist_ok=True)
     env = {
@@ -53,13 +51,13 @@ def run(work: Path, tool: str, inputs: list[Path], output: Path, *, options: dic
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     process = subprocess.Popen(
-        [sys.executable, "-E", "-s", "-m", "pdf_forms.convert", str(spec_path)],
-        cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        [sys.executable, "-E", "-s", "-m", "pdf_forms.convert"],
+        cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         start_new_session=True)
     if started:
         started(process)
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
+        stdout, stderr = process.communicate(json.dumps(spec).encode(), timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill(process)
         process.communicate()

@@ -40,7 +40,26 @@ OFFICE_TYPES = {
     ".doc": "Word-Dokument (alt)",
     ".odt": "OpenDocument-Text",
     ".rtf": "RTF-Dokument",
+    ".xlsx": "Excel-Tabelle",
+    ".xls": "Excel-Tabelle (alt)",
+    ".ods": "OpenDocument-Tabelle",
+    ".pptx": "PowerPoint-Präsentation",
+    ".ppt": "PowerPoint-Präsentation (alt)",
+    ".odp": "OpenDocument-Präsentation",
 }
+# Inside the ZIP container: a file that the format must have, or the
+# content of «mimetype» for OpenDocument.
+_ZIP_MARKERS = {
+    ".docx": "word/document.xml",
+    ".xlsx": "xl/workbook.xml",
+    ".pptx": "ppt/presentation.xml",
+}
+_ODF_TYPES = {
+    ".odt": b"application/vnd.oasis.opendocument.text",
+    ".ods": b"application/vnd.oasis.opendocument.spreadsheet",
+    ".odp": b"application/vnd.oasis.opendocument.presentation",
+}
+_OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 IMAGE_TYPES = (".jpg", ".jpeg", ".png")
 
 # LibreOffice settings for every conversion: no macros, no update check, no
@@ -88,17 +107,17 @@ def office_kind_ok(path: Path) -> bool:
     suffix = path.suffix.lower()
     if suffix == ".rtf":
         return head.startswith(b"{\\rtf")
-    if suffix == ".doc":
-        return head == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+    if suffix in (".doc", ".xls", ".ppt"):
+        return head == _OLE
     if not head.startswith(b"PK\x03\x04"):
         return False
     try:
         with zipfile.ZipFile(path) as z:
             names = set(z.namelist())
-            if suffix == ".docx":
-                return "word/document.xml" in names
-            if suffix == ".odt":
-                return "mimetype" in names and z.read("mimetype").strip() == b"application/vnd.oasis.opendocument.text"
+            if suffix in _ZIP_MARKERS:
+                return _ZIP_MARKERS[suffix] in names
+            if suffix in _ODF_TYPES:
+                return "mimetype" in names and z.read("mimetype").strip() == _ODF_TYPES[suffix]
     except (zipfile.BadZipFile, OSError, KeyError):
         return False
     return False
@@ -148,7 +167,7 @@ def pdf_to_word(inputs: list[Path], output: Path, options: dict, max_pages: int)
     return {"pages": pages}
 
 
-def word_to_pdf(inputs: list[Path], output: Path, options: dict, max_pages: int) -> dict:
+def office_to_pdf(inputs: list[Path], output: Path, options: dict, max_pages: int) -> dict:
     source = inputs[0]
     if source.suffix.lower() not in OFFICE_TYPES or not office_kind_ok(source):
         raise errors.not_office()
@@ -164,7 +183,7 @@ def word_to_pdf(inputs: list[Path], output: Path, options: dict, max_pages: int)
     result = subprocess.run(
         [binary, "--headless", "--norestore", "--nolockcheck", "--nodefault", "--nologo",
          f"-env:UserInstallation={profile.as_uri()}",
-         "--convert-to", "pdf:writer_pdf_Export", "--outdir", str(outdir), str(source)],
+         "--convert-to", "pdf", "--outdir", str(outdir), str(source)],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
     produced = outdir / (source.stem + ".pdf")
     if result.returncode != 0 or not produced.exists():
@@ -288,13 +307,367 @@ def pdf_to_images(inputs: list[Path], output: Path, options: dict, max_pages: in
         doc.close()
 
 
+
+# ------------------------------------------------------------ page marks
+
+NUMBER_POSITIONS = ("bottom-center", "bottom-right", "bottom-left", "top-center", "top-right", "top-left")
+NUMBER_STYLES = ("n", "seite-n", "n-von-m", "seite-n-von-m")
+MARK_MARGIN = 24.0      # distance of page numbers from the page edge
+
+
+def _choice(value, allowed: tuple[str, ...], default: str) -> str:
+    return value if value in allowed else default
+
+
+def _integer(value, low: int, high: int, default: int, message: str) -> int:
+    if value in (None, ""):
+        return default
+    try:
+        number = int(str(value).strip())
+    except ValueError:
+        raise errors.invalid_request(message) from None
+    if not low <= number <= high:
+        raise errors.invalid_request(message)
+    return number
+
+
+def _flag(value) -> bool:
+    return value in (True, "1", "true", "yes", "on")
+
+
+def page_number_options(form: dict) -> dict:
+    return {
+        "position": _choice(form.get("position"), NUMBER_POSITIONS, "bottom-center"),
+        "style": _choice(form.get("style"), NUMBER_STYLES, "n"),
+        "start": _integer(form.get("start"), 0, 99999, 1, "Die erste Seitenzahl muss zwischen 0 und 99999 liegen."),
+        "size": _integer(form.get("size"), 6, 24, 10, "Die Schriftgrösse muss zwischen 6 und 24 Punkt liegen."),
+        "skip_first": _flag(form.get("skip_first")),
+    }
+
+
+def _number_text(style: str, number: int, last: int) -> str:
+    return {
+        "n": f"{number}",
+        "seite-n": f"Seite {number}",
+        "n-von-m": f"{number} / {last}",
+        "seite-n-von-m": f"Seite {number} von {last}",
+    }[style]
+
+
+def page_numbers(inputs: list[Path], output: Path, options: dict, max_pages: int) -> dict:
+    """Page numbers as real text in Helvetica. The first page can stay
+    without a number; counting then starts on the second page."""
+    import pymupdf
+
+    from .overlay import Line, PageWriter, measure
+
+    options = page_number_options(options)
+    doc = _open_pdf(inputs[0], max_pages, pymupdf.PDF_PERM_MODIFY, errors.modify_not_allowed)
+    try:
+        numbered = list(range(1 if options["skip_first"] else 0, doc.page_count))
+        last = options["start"] + len(numbered) - 1
+        size = float(options["size"])
+        vertical, horizontal = options["position"].split("-")
+        for offset, index in enumerate(numbered):
+            page = doc[index]
+            text = _number_text(options["style"], options["start"] + offset, last)
+            width, height = page.rect.width, page.rect.height
+            text_width = measure(text, size)
+            x = {"left": MARK_MARGIN, "center": (width - text_width) / 2,
+                 "right": width - MARK_MARGIN - text_width}[horizontal]
+            baseline = MARK_MARGIN + size * 0.75 if vertical == "top" else height - MARK_MARGIN
+            writer = PageWriter(page)
+            writer.lines([Line(text, x, baseline, size)])
+            writer.commit()
+        doc.save(output, garbage=1, deflate=True)
+        return {"pages": doc.page_count}
+    finally:
+        doc.close()
+
+
+WATERMARK_POSITIONS = ("diagonal", "top", "bottom")
+WATERMARK_STRENGTH = {"light": 0.15, "medium": 0.3, "strong": 0.5}
+
+
+def watermark_options(form: dict) -> dict:
+    text = " ".join(str(form.get("text") or "").split())
+    if not text:
+        raise errors.invalid_request("Bitte geben Sie den Text für das Wasserzeichen ein.")
+    if len(text) > 60:
+        raise errors.invalid_request("Der Text darf höchstens 60 Zeichen lang sein.")
+    return {
+        "text": text,
+        "position": _choice(form.get("position"), WATERMARK_POSITIONS, "diagonal"),
+        "strength": _choice(form.get("strength"), tuple(WATERMARK_STRENGTH), "medium"),
+    }
+
+
+def watermark(inputs: list[Path], output: Path, options: dict, max_pages: int) -> dict:
+    """Grey text across or along the edge of every page, over the content
+    and partly transparent."""
+    import math
+
+    import pymupdf
+
+    from .overlay import PageWriter, measure
+
+    options = watermark_options(options)
+    opacity = WATERMARK_STRENGTH[options["strength"]]
+    text = options["text"]
+    doc = _open_pdf(inputs[0], max_pages, pymupdf.PDF_PERM_MODIFY, errors.modify_not_allowed)
+    try:
+        for page in doc:
+            width, height = page.rect.width, page.rect.height
+            writer = PageWriter(page)
+            if options["position"] == "diagonal":
+                angle = math.degrees(math.atan2(height, width))
+                diagonal = math.hypot(width, height)
+                size = min(96.0, 0.75 * diagonal / max(measure(text, 1.0), 0.01))
+                writer.mark(text, width / 2, height / 2, size, angle=angle, opacity=opacity)
+            else:
+                size = min(28.0, 0.8 * width / max(measure(text, 1.0), 0.01))
+                y = 18 + size * 0.7 if options["position"] == "top" else height - 18 - size * 0.25
+                writer.mark(text, width / 2, y, size, opacity=opacity)
+            writer.commit()
+        doc.save(output, garbage=1, deflate=True)
+        return {"pages": doc.page_count}
+    finally:
+        doc.close()
+
+
+# ------------------------------------------------------------- split
+
+def parse_ranges(text: str, count: int | None = None) -> list[tuple[int, int]]:
+    """«1-3, 5, 8-» as page ranges, counted from 1. With count, the ranges
+    are checked against the page count and an open end is filled in."""
+    ranges = []
+    parts = [part.strip() for part in str(text or "").replace(";", ",").split(",") if part.strip()]
+    if not parts or len(parts) > 100:
+        raise errors.invalid_request("Bitte geben Sie Seitenbereiche an, zum Beispiel «1-3, 5, 8-10».")
+    for part in parts:
+        first, dash, last = part.replace("–", "-").partition("-")
+        try:
+            a = int(first.strip()) if first.strip() else 1
+            b = (int(last.strip()) if last.strip() else (count or a)) if dash else a
+        except ValueError:
+            raise errors.invalid_request(f"«{part}» ist kein Seitenbereich.") from None
+        if a < 1 or b < a:
+            raise errors.invalid_request(f"«{part}» ist kein Seitenbereich.")
+        if count is not None and b > count:
+            raise errors.invalid_request(f"Das PDF hat nur {count} Seiten, «{part}» geht darüber hinaus.")
+        ranges.append((a, b))
+    return ranges
+
+
+SPLIT_MODES = ("ranges", "each", "every")
+
+
+def split_options(form: dict) -> dict:
+    mode = _choice(form.get("mode"), SPLIT_MODES, "ranges")
+    options = {"mode": mode, "name": str(form.get("name") or "dokument")[:120]}
+    if mode == "ranges":
+        parse_ranges(form.get("ranges"))
+        options["ranges"] = str(form.get("ranges"))[:500]
+    elif mode == "every":
+        options["every"] = _integer(form.get("every"), 1, 1000, 1, "Die Anzahl Seiten pro Teil muss zwischen 1 und 1000 liegen.")
+    return options
+
+
+def split_parts(options: dict) -> int | None:
+    """How many files the split gives, if that is known before the PDF is
+    opened: one range gives a PDF, everything else a ZIP."""
+    if options["mode"] == "ranges":
+        return len(parse_ranges(options["ranges"]))
+    return None
+
+
+def split(inputs: list[Path], output: Path, options: dict, max_pages: int) -> dict:
+    """Pages into several PDFs, zipped. A single range gives one PDF."""
+    import pymupdf
+
+    options = split_options(options)
+    doc = _open_pdf(inputs[0], max_pages, pymupdf.PDF_PERM_ASSEMBLE, errors.assemble_not_allowed)
+    try:
+        count = doc.page_count
+        if options["mode"] == "ranges":
+            ranges = parse_ranges(options["ranges"], count)
+        else:
+            step = 1 if options["mode"] == "each" else options["every"]
+            ranges = [(a, min(a + step - 1, count)) for a in range(1, count + 1, step)]
+
+        def part(a: int, b: int) -> bytes:
+            out = pymupdf.open()
+            try:
+                out.insert_pdf(doc, from_page=a - 1, to_page=b - 1)
+                return out.tobytes(garbage=1, deflate=True)
+            finally:
+                out.close()
+
+        if output.suffix == ".pdf":
+            output.write_bytes(part(*ranges[0]))
+        else:
+            width = len(str(count))
+            with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as z:
+                for a, b in ranges:
+                    pages = f"{a:0{width}d}" if a == b else f"{a:0{width}d}-{b:0{width}d}"
+                    z.writestr(f"{options['name']}_seiten-{pages}.pdf", part(a, b))
+        return {"pages": count, "parts": len(ranges)}
+    finally:
+        doc.close()
+
+
+# ---------------------------------------------------------- passwords
+
+def protect_options(form: dict) -> dict:
+    password = str(form.get("password") or "")
+    owner = str(form.get("owner_password") or "")
+    if len(password) < 4:
+        raise errors.invalid_request("Das Passwort muss mindestens 4 Zeichen lang sein.")
+    if len(password) > 100 or len(owner) > 100:
+        raise errors.invalid_request("Ein Passwort darf höchstens 100 Zeichen lang sein.")
+    return {
+        "password": password,
+        "owner_password": owner,
+        "allow_print": _flag(form.get("allow_print")),
+        "allow_copy": _flag(form.get("allow_copy")),
+        "allow_forms": _flag(form.get("allow_forms")),
+    }
+
+
+def protect(inputs: list[Path], output: Path, options: dict, max_pages: int) -> dict:
+    """AES-256 with a password to open. Without an owner password of its
+    own, the password to open also lifts the restrictions."""
+    import pymupdf
+
+    from . import pdfdoc
+
+    options = protect_options(options)
+    doc = pdfdoc.open_checked(inputs[0], max_pages)
+    try:
+        if doc.metadata.get("encryption"):
+            raise errors.already_protected()
+        permissions = pymupdf.PDF_PERM_ACCESSIBILITY
+        if options["allow_print"]:
+            permissions |= pymupdf.PDF_PERM_PRINT | pymupdf.PDF_PERM_PRINT_HQ
+        if options["allow_copy"]:
+            permissions |= pymupdf.PDF_PERM_COPY
+        if options["allow_forms"]:
+            permissions |= pymupdf.PDF_PERM_FORM | pymupdf.PDF_PERM_ANNOTATE
+        doc.save(output, garbage=1, deflate=True, encryption=pymupdf.PDF_ENCRYPT_AES_256,
+                 user_pw=options["password"], owner_pw=options["owner_password"] or options["password"],
+                 permissions=permissions)
+        return {"pages": doc.page_count}
+    finally:
+        doc.close()
+
+
+
+def unlock_options(form: dict) -> dict:
+    password = str(form.get("password") or "")
+    if not password:
+        raise errors.invalid_request("Bitte geben Sie das Passwort ein.")
+    if len(password) > 100:
+        raise errors.invalid_request("Ein Passwort darf höchstens 100 Zeichen lang sein.")
+    return {"password": password}
+
+
+def unlock(inputs: list[Path], output: Path, options: dict, max_pages: int) -> dict:
+    """Remove the protection with the password. Restrictions (no printing,
+    no copying) are only lifted with the owner password."""
+    import pymupdf
+
+    from . import pdfdoc
+
+    options = unlock_options(options)
+    with open(inputs[0], "rb") as fh:
+        if not pdfdoc.looks_like_pdf(fh.read(1024)):
+            raise errors.not_pdf()
+    try:
+        doc = pymupdf.open(inputs[0], filetype="pdf")
+    except Exception:
+        raise errors.damaged_pdf() from None
+    try:
+        if not doc.needs_pass and not doc.metadata.get("encryption"):
+            raise errors.not_protected()
+        result = doc.authenticate(options["password"])
+        if result == 0:
+            raise errors.wrong_password()
+        if not result & 4:
+            # Only the password to open: lifting restrictions needs the owner's.
+            needed = (pymupdf.PDF_PERM_PRINT | pymupdf.PDF_PERM_COPY | pymupdf.PDF_PERM_MODIFY
+                      | pymupdf.PDF_PERM_ANNOTATE | pymupdf.PDF_PERM_FORM | pymupdf.PDF_PERM_ASSEMBLE)
+            if doc.permissions & needed != needed:
+                raise errors.owner_password_needed()
+        if doc.page_count < 1:
+            raise errors.empty_pdf()
+        if doc.page_count > max_pages:
+            raise errors.too_many_pages(doc.page_count, max_pages)
+        doc.save(output, garbage=1, deflate=True, encryption=pymupdf.PDF_ENCRYPT_NONE)
+        return {"pages": doc.page_count}
+    finally:
+        doc.close()
+
+
+# ------------------------------------------------------------ cleaning
+
+_METADATA_NAMES = {
+    "title": "Titel", "author": "Autor", "subject": "Thema", "keywords": "Stichwörter",
+    "creator": "Erstellt mit", "producer": "PDF erzeugt mit", "creationDate": "Erstellt am",
+    "modDate": "Geändert am", "trapped": "Trapped",
+}
+
+
+def clean(inputs: list[Path], output: Path, options: dict, max_pages: int) -> dict:
+    """Remove what a PDF tells about its origin: document information, XMP
+    metadata, attached files, JavaScript, thumbnails and earlier versions.
+    The page content stays as it is."""
+    import pymupdf
+
+    doc = _open_pdf(inputs[0], max_pages, pymupdf.PDF_PERM_MODIFY, errors.modify_not_allowed)
+    try:
+        found = []
+        for key, label in _METADATA_NAMES.items():
+            value = (doc.metadata or {}).get(key) or ""
+            if value.strip():
+                found.append(f"{label}: {value.strip()[:80]}")
+        if doc.get_xml_metadata().strip():
+            found.append("XMP-Metadaten")
+        if doc.embfile_count():
+            found.append(f"Angehängte Dateien: {doc.embfile_count()}")
+        if doc.version_count > 1:
+            found.append(f"Frühere Fassungen im PDF: {doc.version_count - 1}")
+        doc.scrub(attached_files=True, clean_pages=False, embedded_files=True, hidden_text=False,
+                  javascript=True, metadata=True, redactions=False, redact_images=0, remove_links=False,
+                  reset_fields=False, reset_responses=True, thumbnails=True, xml_metadata=True)
+        doc.set_metadata({})
+        doc.save(output, garbage=3, deflate=True)
+        return {"pages": doc.page_count, "removed": found}
+    finally:
+        doc.close()
+
+
+OPTION_PARSERS = {
+    "page-numbers": page_number_options,
+    "watermark": watermark_options,
+    "split": split_options,
+    "protect": protect_options,
+    "unlock": unlock_options,
+}
+
+
 TOOLS = {
     "pdf-to-word": pdf_to_word,
-    "word-to-pdf": word_to_pdf,
+    "office-to-pdf": office_to_pdf,
     "images-to-pdf": images_to_pdf,
     "merge": merge,
     "arrange": arrange,
     "pdf-to-images": pdf_to_images,
+    "page-numbers": page_numbers,
+    "watermark": watermark,
+    "split": split,
+    "protect": protect,
+    "unlock": unlock,
+    "clean": clean,
 }
 
 
@@ -323,7 +696,8 @@ def run(spec: dict) -> dict:
 
 def main(argv: list[str]) -> int:
     logging.disable(logging.CRITICAL)
-    spec = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
+    # The job comes on stdin, so that passwords never land in a file.
+    spec = json.loads(sys.stdin.read())
     _isolate(int(spec.get("cpu_seconds", 600)))
     from . import pdfdoc  # noqa: F401  (quiets MuPDF's own messages)
 

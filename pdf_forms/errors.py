@@ -159,7 +159,8 @@ def assemble_not_allowed() -> AppError:
 def not_office() -> AppError:
     return AppError(
         "not_office",
-        "Die Datei ist kein Word-, OpenDocument- oder RTF-Dokument (.docx, .doc, .odt, .rtf).",
+        "Die Datei ist kein Office-Dokument. Erlaubt sind Word (.docx, .doc), Excel (.xlsx, .xls), "
+        "PowerPoint (.pptx, .ppt), OpenDocument (.odt, .ods, .odp) und RTF.",
     )
 
 
@@ -188,4 +189,34 @@ def conversion_timeout() -> AppError:
         "conversion_timeout",
         "Die Umwandlung hat zu lange gedauert und wurde abgebrochen. Bitte versuchen Sie es mit einer kleineren Datei.",
         status=422,
+    )
+
+
+def modify_not_allowed() -> AppError:
+    return AppError(
+        "modify_not_allowed",
+        "Das PDF ist geschützt und erlaubt keine Änderungen. Bitte verwenden Sie eine ungeschützte Fassung.",
+    )
+
+
+def already_protected() -> AppError:
+    return AppError(
+        "already_protected",
+        "Das PDF ist bereits geschützt. Entfernen Sie zuerst den bestehenden Schutz.",
+    )
+
+
+def not_protected() -> AppError:
+    return AppError("not_protected", "Das PDF ist nicht geschützt. Es gibt nichts zu entfernen.")
+
+
+def wrong_password() -> AppError:
+    return AppError("wrong_password", "Das Passwort stimmt nicht.")
+
+
+def owner_password_needed() -> AppError:
+    return AppError(
+        "owner_password_needed",
+        "Mit diesem Passwort lässt sich das PDF öffnen, aber die Einschränkungen (etwa für Drucken oder Kopieren) "
+        "bleiben. Um sie aufzuheben, braucht es das Passwort des Besitzers.",
     )

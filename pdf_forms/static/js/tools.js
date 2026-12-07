@@ -5,14 +5,20 @@ import { clear, h } from "./dom.js";
 
 const PDF = "application/pdf,.pdf";
 
+const OFFICE = ".docx,.doc,.odt,.rtf,.xlsx,.xls,.ods,.pptx,.ppt,.odp";
+
+export const GROUPS = ["Ausfüllen und unterschreiben", "Umwandeln", "Seiten", "Schutz und Weitergabe"];
+
 export const TOOLS = [
   {
     id: "ausfuellen",
+    group: 0,
     title: "Formular ausfüllen",
     text: "Felder im PDF erkennen, im Browser ausfüllen und das ausgefüllte PDF herunterladen.",
   },
   {
     id: "pdf-in-word",
+    group: 1,
     api: "pdf-to-word",
     title: "PDF in Word",
     text: "Ein PDF in ein bearbeitbares Word-Dokument (.docx) umwandeln.",
@@ -22,17 +28,46 @@ export const TOOLS = [
       + "Gescannte Seiten bleiben Bilder, ihr Text wird nicht erkannt.",
   },
   {
-    id: "word-in-pdf",
-    api: "word-to-pdf",
-    title: "Word in PDF",
-    text: "Ein Word-, OpenDocument- oder RTF-Dokument in ein PDF umwandeln.",
-    accept: ".docx,.doc,.odt,.rtf",
+    id: "office-in-pdf",
+    group: 1,
+    api: "office-to-pdf",
+    title: "Office in PDF",
+    text: "Word-, Excel- und PowerPoint-Dateien, OpenDocument und RTF in ein PDF umwandeln.",
+    accept: OFFICE,
     drop: "Dokument hierher ziehen",
-    note: "Erlaubt sind .docx, .doc, .odt und .rtf. Fehlt eine Schrift des Dokuments auf dem Server, "
-      + "wird eine ähnliche verwendet. Makros werden nicht ausgeführt.",
+    note: "Erlaubt sind .docx, .doc, .xlsx, .xls, .pptx, .ppt, .odt, .ods, .odp und .rtf. Fehlt eine Schrift "
+      + "des Dokuments auf dem Server, wird eine ähnliche verwendet. Makros werden nicht ausgeführt.",
+  },
+  {
+    id: "bilder-in-pdf",
+    group: 1,
+    api: "images-to-pdf",
+    title: "Bilder in PDF",
+    text: "JPG- und PNG-Bilder zu einem PDF verbinden, ein Bild pro Seite.",
+    accept: "image/jpeg,image/png,.jpg,.jpeg,.png",
+    drop: "Bilder hierher ziehen",
+    multiple: true,
+    min: 1,
+    max: 50,
+    action: "PDF erstellen",
+    fields: [
+      { name: "page", type: "radio", label: "Seitengrösse", value: "a4",
+        choices: [["a4", "A4, Bild eingepasst"], ["image", "So gross wie das Bild"]] },
+    ],
+    note: "JPG-Bilder werden ohne erneute Komprimierung übernommen.",
+  },
+  {
+    id: "pdf-in-bilder",
+    group: 1,
+    api: "pdf-to-images",
+    title: "PDF in Bilder",
+    text: "Jede Seite als PNG-Bild mit 150 dpi, zusammen in einer ZIP-Datei.",
+    accept: PDF,
+    drop: "PDF hierher ziehen",
   },
   {
     id: "zusammenfuegen",
+    group: 2,
     api: "merge",
     title: "PDFs zusammenfügen",
     text: "Mehrere PDFs in der gewünschten Reihenfolge zu einem PDF verbinden.",
@@ -45,30 +80,114 @@ export const TOOLS = [
     note: "Die Seiten werden unverändert übernommen.",
   },
   {
+    id: "teilen",
+    group: 2,
+    api: "split",
+    title: "PDF teilen",
+    text: "Seitenbereiche herausziehen oder ein PDF in mehrere Dateien aufteilen.",
+    accept: PDF,
+    drop: "PDF hierher ziehen",
+    action: "Teilen",
+    fields: [
+      { name: "mode", type: "radio", label: "Aufteilen", value: "ranges",
+        choices: [["ranges", "Nach Seitenbereichen"], ["each", "Jede Seite einzeln"], ["every", "Alle n Seiten"]] },
+      { name: "ranges", type: "text", label: "Seitenbereiche", value: "", placeholder: "zum Beispiel 1-3, 5, 8-",
+        hint: "Ein Bereich ergibt ein PDF, mehrere Bereiche eine ZIP-Datei mit einem PDF pro Bereich. «8-» heisst ab Seite 8 bis zum Schluss.",
+        show: (v) => v.mode === "ranges", required: true },
+      { name: "every", type: "number", label: "Seiten pro Datei", value: "2", min: 1, max: 1000,
+        show: (v) => v.mode === "every" },
+    ],
+    note: "Die Seiten werden unverändert übernommen.",
+  },
+  {
     id: "seiten",
+    group: 2,
     title: "Seiten bearbeiten",
     text: "Seiten eines PDF löschen, drehen und neu anordnen.",
   },
   {
-    id: "bilder-in-pdf",
-    api: "images-to-pdf",
-    title: "Bilder in PDF",
-    text: "JPG- und PNG-Bilder zu einem PDF verbinden, ein Bild pro Seite.",
-    accept: "image/jpeg,image/png,.jpg,.jpeg,.png",
-    drop: "Bilder hierher ziehen",
-    multiple: true,
-    min: 1,
-    max: 50,
-    action: "PDF erstellen",
-    note: "JPG-Bilder werden ohne erneute Komprimierung übernommen.",
-  },
-  {
-    id: "pdf-in-bilder",
-    api: "pdf-to-images",
-    title: "PDF in Bilder",
-    text: "Jede Seite als PNG-Bild mit 150 dpi, zusammen in einer ZIP-Datei.",
+    id: "seitenzahlen",
+    group: 2,
+    api: "page-numbers",
+    title: "Seitenzahlen einfügen",
+    text: "Jede Seite mit einer Seitenzahl versehen, Position und Form wählbar.",
     accept: PDF,
     drop: "PDF hierher ziehen",
+    action: "Seitenzahlen einfügen",
+    fields: [
+      { name: "position", type: "select", label: "Position", value: "bottom-center",
+        choices: [["bottom-center", "Unten Mitte"], ["bottom-right", "Unten rechts"], ["bottom-left", "Unten links"],
+          ["top-center", "Oben Mitte"], ["top-right", "Oben rechts"], ["top-left", "Oben links"]] },
+      { name: "style", type: "select", label: "Form", value: "n",
+        choices: [["n", "1"], ["seite-n", "Seite 1"], ["n-von-m", "1 von 9"], ["seite-n-von-m", "Seite 1 von 9"]] },
+      { name: "start", type: "number", label: "Erste Seitenzahl", value: "1", min: 0, max: 99999 },
+      { name: "size", type: "number", label: "Schriftgrösse in Punkt", value: "10", min: 6, max: 24 },
+      { name: "skip_first", type: "checkbox", label: "Erste Seite ohne Zahl (Titelblatt)" },
+    ],
+    note: "Die Zahlen kommen als Text in Helvetica auf die Seiten. Der übrige Inhalt bleibt, wie er ist.",
+  },
+  {
+    id: "passwort-setzen",
+    group: 3,
+    api: "protect",
+    title: "Passwort setzen",
+    text: "Ein PDF mit einem Passwort verschlüsseln (AES-256) und auf Wunsch Drucken und Kopieren sperren.",
+    accept: PDF,
+    drop: "PDF hierher ziehen",
+    action: "Verschlüsseln",
+    fields: [
+      { name: "password", type: "password", label: "Passwort zum Öffnen", required: true, minLength: 4 },
+      { name: "password_again", type: "password", label: "Passwort wiederholen", required: true, local: true },
+      { name: "owner_password", type: "password", label: "Passwort für Änderungen (freiwillig)",
+        hint: "Leer lassen, dann hebt das Passwort zum Öffnen auch die Sperren auf." },
+      { name: "allow_print", type: "checkbox", label: "Drucken erlauben", value: true },
+      { name: "allow_copy", type: "checkbox", label: "Kopieren von Text und Bildern erlauben" },
+      { name: "allow_forms", type: "checkbox", label: "Formulare ausfüllen erlauben", value: true },
+    ],
+    note: "Das Passwort wird nur für diesen Vorgang verwendet und nicht gespeichert. Ohne Passwort lässt sich "
+      + "das PDF nicht mehr öffnen. Bewahren Sie es gut auf.",
+  },
+  {
+    id: "passwort-entfernen",
+    group: 3,
+    api: "unlock",
+    title: "Passwort entfernen",
+    text: "Den Passwortschutz eines PDF aufheben, dessen Passwort Sie kennen.",
+    accept: PDF,
+    drop: "PDF hierher ziehen",
+    action: "Schutz entfernen",
+    fields: [
+      { name: "password", type: "password", label: "Passwort", required: true },
+    ],
+    note: "Sperren für Drucken oder Kopieren lassen sich nur mit dem Passwort des Besitzers aufheben. "
+      + "Das Passwort wird nicht gespeichert.",
+  },
+  {
+    id: "wasserzeichen",
+    group: 3,
+    api: "watermark",
+    title: "Wasserzeichen",
+    text: "Einen Text wie «Kopie» oder «Entwurf» halbdurchsichtig auf jede Seite setzen.",
+    accept: PDF,
+    drop: "PDF hierher ziehen",
+    action: "Wasserzeichen setzen",
+    fields: [
+      { name: "text", type: "text", label: "Text", value: "KOPIE", required: true, maxLength: 60 },
+      { name: "position", type: "select", label: "Position", value: "diagonal",
+        choices: [["diagonal", "Schräg über die Seite"], ["top", "Oben"], ["bottom", "Unten"]] },
+      { name: "strength", type: "select", label: "Deckkraft", value: "medium",
+        choices: [["light", "Schwach"], ["medium", "Mittel"], ["strong", "Stark"]] },
+    ],
+  },
+  {
+    id: "metadaten",
+    group: 3,
+    api: "clean",
+    title: "Metadaten entfernen",
+    text: "Autor, Software, Zeitstempel, angehängte Dateien und frühere Fassungen vor dem Weitergeben löschen.",
+    accept: PDF,
+    drop: "PDF hierher ziehen",
+    note: "Der sichtbare Inhalt der Seiten bleibt unverändert. Nach dem Bereinigen zeigt die Seite, was entfernt wurde.",
   },
 ];
 
@@ -127,24 +246,95 @@ function tooBig(ctx, files) {
     : `Die Datei ist zu gross. Erlaubt sind höchstens ${limit} MB.`;
 }
 
+// ------------------------------------------------------------ settings
+
+let fieldIds = 0;
+
+// The settings of a tool as form fields. values() gives what goes to the
+// server, check() a message for the first field that is not filled in right,
+// current() everything to show again after an error. Passwords are not kept.
+function optionFields(fields, kept = {}) {
+  const inputs = {};
+  const rows = [];
+  for (const original of fields) {
+    const field = original.name in kept && original.type !== "password"
+      ? { ...original, value: original.type === "checkbox" ? Boolean(kept[original.name]) : kept[original.name] }
+      : original;
+    const id = `opt-${++fieldIds}`;
+    let row;
+    if (field.type === "radio") {
+      const group = h("div", { class: "options" }, field.choices.map(([value, label], i) => h("div", { class: "option" },
+        h("input", { type: "radio", name: id, id: `${id}-${i}`, value, checked: value === field.value }),
+        h("label", { for: `${id}-${i}` }, label))));
+      inputs[field.name] = { get: () => group.querySelector("input:checked").value, el: group };
+      row = h("fieldset", { class: "row" }, h("legend", null, field.label), group);
+    } else if (field.type === "checkbox") {
+      const box = h("input", { type: "checkbox", id, checked: Boolean(field.value) });
+      inputs[field.name] = { get: () => (box.checked ? "1" : ""), el: box };
+      row = h("div", { class: "row check" }, h("div", { class: "option" }, box, h("label", { for: id }, field.label)));
+    } else {
+      const input = field.type === "select"
+        ? h("select", { id }, field.choices.map(([value, label]) => h("option", { value, selected: value === field.value }, label)))
+        : h("input", {
+          type: field.type, id, value: field.value || "", placeholder: field.placeholder, min: field.min, max: field.max,
+          maxlength: field.maxLength, autocomplete: field.type === "password" ? "new-password" : "off",
+          class: field.type === "number" ? "short" : null,
+        });
+      inputs[field.name] = { get: () => input.value, el: input };
+      row = h("div", { class: "row" }, h("label", { for: id }, field.label), input,
+        field.hint && h("span", { class: "hint" }, field.hint));
+    }
+    rows.push([field, row]);
+  }
+  const current = () => Object.fromEntries(Object.entries(inputs).map(([name, input]) => [name, input.get()]));
+  const update = () => {
+    const values = current();
+    for (const [field, row] of rows) row.hidden = Boolean(field.show && !field.show(values));
+  };
+  const element = h("div", { class: "tool-options" }, rows.map(([, row]) => row));
+  element.addEventListener("change", update);
+  element.addEventListener("input", update);
+  update();
+  return {
+    element,
+    current,
+    values: () => {
+      const values = current();
+      const sent = {};
+      for (const [field, row] of rows) {
+        if (!field.local && !row.hidden) sent[field.name] = values[field.name];
+      }
+      return sent;
+    },
+    check: () => {
+      const values = current();
+      for (const [field, row] of rows) {
+        if (row.hidden) continue;
+        const value = values[field.name];
+        if (field.required && !String(value).trim()) return `Bitte füllen Sie «${field.label}» aus.`;
+        if (field.minLength && value.length < field.minLength) {
+          return `«${field.label}» muss mindestens ${field.minLength} Zeichen lang sein.`;
+        }
+      }
+      if ("password_again" in values && values.password !== values.password_again) {
+        return "Die beiden Passwörter stimmen nicht überein.";
+      }
+      return "";
+    },
+  };
+}
+
 // ------------------------------------------------------------ conversions
 
-export function showJobTool(ctx, tool, message = "", chosen = []) {
+export function showJobTool(ctx, tool, message = "", chosen = [], kept = {}) {
   ctx.chrome(null);
   const files = [...chosen];
   const error = h("p", { class: "error", role: "alert" }, message);
   const list = h("ol", { class: "file-list" });
-  const pageOption = tool.api === "images-to-pdf" && h("fieldset", { class: "row" },
-    h("legend", null, "Seitengrösse"),
-    h("div", { class: "options" },
-      h("div", { class: "option" },
-        h("input", { type: "radio", name: "page", id: "page-a4", value: "a4", checked: true }),
-        h("label", { for: "page-a4" }, "A4, Bild eingepasst")),
-      h("div", { class: "option" },
-        h("input", { type: "radio", name: "page", id: "page-image", value: "image" }),
-        h("label", { for: "page-image" }, "So gross wie das Bild"))));
+  const settings = tool.fields ? optionFields(tool.fields, kept) : null;
   const go = h("button", { type: "button", class: "primary" }, tool.action || "Umwandeln");
-  const actions = tool.multiple && h("div", { class: "buttons" }, go);
+  const collects = tool.multiple || Boolean(settings);
+  const actions = collects && h("div", { class: "buttons" }, go);
 
   const submit = () => {
     error.textContent = "";
@@ -157,9 +347,16 @@ export function showJobTool(ctx, tool, message = "", chosen = []) {
       error.textContent = problem;
       return;
     }
-    const options = {};
-    if (pageOption) options.page = pageOption.querySelector("input:checked").value;
-    runJob(ctx, tool, files, options);
+    let options = {};
+    if (settings) {
+      const problem = settings.check();
+      if (problem) {
+        error.textContent = problem;
+        return;
+      }
+      options = settings.values();
+    }
+    runJob(ctx, tool, files, options, settings ? settings.current() : {});
   };
   go.addEventListener("click", submit);
 
@@ -177,7 +374,7 @@ export function showJobTool(ctx, tool, message = "", chosen = []) {
       list.append(h("li", null,
         h("span", { class: "file-name" }, file.name),
         h("span", { class: "hint" }, size(file.size)),
-        h("span", { class: "file-actions" },
+        tool.multiple && h("span", { class: "file-actions" },
           h("button", { type: "button", class: "secondary small", "data-act": "up", disabled: index === 0,
             "aria-label": `${file.name} nach oben`, onclick: () => move(-1) }, "↑"),
           h("button", { type: "button", class: "secondary small", "data-act": "down", disabled: index === files.length - 1,
@@ -199,7 +396,11 @@ export function showJobTool(ctx, tool, message = "", chosen = []) {
           return;
         }
         files.splice(0, files.length, picked[0]);
-        submit();
+        if (!settings) {
+          submit();
+          return;
+        }
+        drawList();
         return;
       }
       if (files.length + picked.length > tool.max) {
@@ -216,15 +417,16 @@ export function showJobTool(ctx, tool, message = "", chosen = []) {
     h("p", { class: "back" }, h("a", { href: "#" }, "Alle Werkzeuge")),
     h("h1", null, tool.title),
     h("p", { class: "lead" }, tool.text),
-    zone, error,
-    tool.multiple && list,
-    pageOption,
+    zone,
+    collects && list,
+    settings && settings.element,
+    error,
     actions,
     tool.note && h("p", { class: "hint" }, tool.note),
     privacyHint(ctx)));
 }
 
-async function runJob(ctx, tool, files, options) {
+async function runJob(ctx, tool, files, options, kept) {
   const alive = ctx.alive();
   const status = h("p", { class: "status", role: "status" }, "Die Dateien werden hochgeladen …");
   ctx.view(h("section", { class: "card" },
@@ -232,7 +434,10 @@ async function runJob(ctx, tool, files, options) {
     h("p", { class: "lead" }, files.map((f) => f.name).join(", ")),
     h("progress", null),
     status));
-  const back = (message) => { if (alive()) showJobTool(ctx, tool, message, tool.multiple ? files : []); };
+  // After an error the files and settings stay, so a wrong password or
+  // page range can be corrected without choosing the file again.
+  const keep = tool.multiple || tool.fields;
+  const back = (message) => { if (alive()) showJobTool(ctx, tool, message, keep ? files : [], kept); };
 
   let job = await ctx.attempt(() => api.job(tool.api, files, options), back);
   if (!job || !alive()) return;
@@ -251,19 +456,24 @@ async function runJob(ctx, tool, files, options) {
     back(job.error ? job.error.message : "Die Datei konnte nicht umgewandelt werden.");
     return;
   }
+  const removed = job.report && job.report.removed;
+  const report = removed && (removed.length
+    ? h("div", null, h("p", null, "Entfernt wurde:"), h("ul", { class: "report" }, removed.map((item) => h("li", null, item))))
+    : h("p", null, "Das PDF enthielt keine Metadaten. Frühere Fassungen und Vorschaubilder wurden trotzdem entfernt."));
   showDone(ctx, tool.title, job.result, [
     h("button", { type: "button", class: "secondary", onclick: () => { ctx.dropEntry(); showJobTool(ctx, tool); } },
       tool.multiple ? "Neue Auswahl" : "Weitere Datei"),
     h("a", { class: "button secondary", href: "#" }, "Alle Werkzeuge"),
-  ]);
+  ], report);
 }
 
-function showDone(ctx, title, result, buttons) {
+function showDone(ctx, title, result, buttons, extra = null) {
   const link = h("a", { class: "button primary", href: result.url, download: result.name }, "Herunterladen");
   ctx.view(h("section", { class: "card" },
     h("h1", null, `${title}: fertig`),
     h("p", { class: "lead" }, "Der Download startet automatisch. Falls nicht, laden Sie die Datei hier herunter."),
     h("p", { class: "file-result" }, result.name),
+    extra,
     h("div", { class: "buttons" }, link, ...buttons)));
   link.click();
 }

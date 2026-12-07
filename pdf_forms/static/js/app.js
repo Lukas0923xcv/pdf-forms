@@ -4,7 +4,7 @@ import { api, ApiError } from "./api.js";
 import { clear, h } from "./dom.js";
 import { renderEditor } from "./editor.js";
 import { renderForm, usable } from "./form.js";
-import { TOOLS, dropzone, showJobTool, showPagesTool, toolById } from "./tools.js";
+import { GROUPS, TOOLS, dropzone, showJobTool, showPagesTool, toolById } from "./tools.js";
 
 const app = document.getElementById("app");
 const stepsEl = document.getElementById("steps");
@@ -128,21 +128,24 @@ function showHome(message, notice) {
     state.stored === 1 ? "Von Ihrer Sitzung liegt noch eine Datei auf dem Server. "
       : `Von Ihrer Sitzung liegen noch ${state.stored} Dateien auf dem Server. `,
     h("button", { type: "button", class: "link", onclick: endSession }, "Jetzt löschen"));
-  const tiles = TOOLS.map((tool) => {
+  const tile = (tool) => {
     const ready = !tool.api || state.tools[tool.api] !== false;
     return h("li", null, ready
       ? h("a", { class: "tool", href: `#${tool.id}` }, h("span", { class: "tool-title" }, tool.title), h("span", null, tool.text))
       : h("div", { class: "tool off" }, h("span", { class: "tool-title" }, tool.title), h("span", null, tool.text),
         h("span", { class: "hint" }, "Auf diesem Server nicht eingerichtet.")));
-  });
+  };
+  const groups = GROUPS.map((title, index) => h("section", { class: "tool-group" },
+    h("h2", null, title),
+    h("ul", { class: "tools" }, TOOLS.filter((tool) => tool.group === index).map(tile))));
   view(h("section", { class: "card wide" },
     h("h1", null, "PDF-Werkzeuge"),
-    h("p", { class: "lead" }, "Formulare ausfüllen, umwandeln, zusammenfügen und Seiten ordnen. ",
+    h("p", { class: "lead" }, "Formulare ausfüllen, umwandeln, teilen, schützen und Seiten ordnen. ",
       "Kostenlos, ohne Anmeldung. Die Dateien bleiben auf diesem Server und werden nach der Sitzung gelöscht."),
     message && h("p", { class: "error", role: "alert" }, message),
     notice && h("p", { class: "notice" }, notice),
     stored,
-    h("ul", { class: "tools" }, tiles)));
+    groups));
 }
 
 // ------------------------------------------------------------------ start
