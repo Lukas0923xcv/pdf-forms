@@ -5,12 +5,13 @@
 #   deploy/install.sh [--domain DOMAIN]
 #
 # Das Skript darf beliebig oft laufen. Beim ersten Mal fragt es nach Name,
-# Adresse und E-Mail des Betreibers für Impressum und Datenschutzerklärung.
+# E-Mail und, freiwillig, Postadresse des Betreibers für Impressum und
+# Datenschutzerklärung.
 # Danach aktualisiert es nur noch das Programm und lässt die Einstellungen
 # stehen.
 #
-# Ohne Rückfragen: PDF_FORMS_OPERATOR_NAME, PDF_FORMS_OPERATOR_ADDRESS,
-# PDF_FORMS_OPERATOR_EMAIL (und bei Bedarf PDF_FORMS_DOMAIN) als
+# Ohne Rückfragen: PDF_FORMS_OPERATOR_NAME und PDF_FORMS_OPERATOR_EMAIL (bei
+# Bedarf auch PDF_FORMS_OPERATOR_ADDRESS und PDF_FORMS_DOMAIN) als
 # Umgebungsvariablen mitgeben.
 
 set -euo pipefail
@@ -89,17 +90,17 @@ print(value if isinstance(value, str) else "")' "$CONFIG" "$1" 2>/dev/null || tr
 }
 
 ask_operator() {
-    say "Impressum und Datenschutzerklärung nennen den Betreiber der Seite mit Name, Postadresse"
-    say "und E-Mail. Die Angaben erscheinen öffentlich auf der Webseite."
+    say "Impressum und Datenschutzerklärung nennen den Betreiber der Seite mit Name und E-Mail,"
+    say "auf Wunsch auch mit Postadresse. Die Angaben erscheinen öffentlich auf der Webseite."
     while [ -z "$OPERATOR_NAME" ]; do
         IFS= read -r -p "Name: " OPERATOR_NAME
-    done
-    while [ -z "$OPERATOR_ADDRESS" ]; do
-        IFS= read -r -p "Postadresse (zum Beispiel «Musterstrasse 1, 8000 Zürich»): " OPERATOR_ADDRESS
     done
     while ! valid_email "$OPERATOR_EMAIL"; do
         IFS= read -r -p "E-Mail: " OPERATOR_EMAIL
     done
+    if [ -z "$OPERATOR_ADDRESS" ]; then
+        IFS= read -r -p "Postadresse (freiwillig, Enter für keine): " OPERATOR_ADDRESS
+    fi
 }
 
 ask_domain() {
@@ -185,8 +186,8 @@ fi
 [ -n "$OPERATOR_NAME" ] || OPERATOR_NAME=$(config_value operator_name)
 [ -n "$OPERATOR_ADDRESS" ] || OPERATOR_ADDRESS=$(config_value operator_address)
 [ -n "$OPERATOR_EMAIL" ] || OPERATOR_EMAIL=$(config_value operator_email)
-if [ -z "$OPERATOR_NAME" ] || [ -z "$OPERATOR_ADDRESS" ] || ! valid_email "$OPERATOR_EMAIL"; then
-    [ -t 0 ] || die "Angaben zum Betreiber fehlen. Im Terminal starten oder PDF_FORMS_OPERATOR_NAME, PDF_FORMS_OPERATOR_ADDRESS und PDF_FORMS_OPERATOR_EMAIL setzen."
+if [ -z "$OPERATOR_NAME" ] || ! valid_email "$OPERATOR_EMAIL"; then
+    [ -t 0 ] || die "Angaben zum Betreiber fehlen. Im Terminal starten oder PDF_FORMS_OPERATOR_NAME und PDF_FORMS_OPERATOR_EMAIL setzen."
     ask_operator
     OPERATOR_GIVEN=yes
 fi

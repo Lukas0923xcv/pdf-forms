@@ -43,7 +43,7 @@ git clone https://github.com/Lukas0923xcv/pdf-forms.git
 cd pdf-forms && bash deploy/install.sh
 ```
 
-Das Skript fragt nach Name, Postadresse und E-Mail des Betreibers und nach einer Domain für HTTPS. Die Angaben zum Betreiber erscheinen öffentlich in Impressum, Datenschutzerklärung und Nutzungsbedingungen. Die Domain kann leer bleiben. Danach macht es Folgendes:
+Das Skript fragt nach Name und E-Mail des Betreibers, freiwillig nach seiner Postadresse und nach einer Domain für HTTPS. Die Angaben zum Betreiber erscheinen öffentlich in Impressum, Datenschutzerklärung und Nutzungsbedingungen. Die Domain kann leer bleiben. Danach macht es Folgendes:
 
 1. Es installiert `python3`, `python3-venv` und `ca-certificates`, mit Domain zusätzlich `caddy`.
 2. Es legt den Systembenutzer `pdf-forms` an. Der Dienst läuft unter diesem Benutzer und hat keine Root-Rechte.
@@ -56,7 +56,7 @@ Am Ende zeigt das Skript die Adresse an. Ohne Domain ist das `http://<IP des Con
 Ohne Rückfragen läuft die Installation, wenn die Angaben als Umgebungsvariablen mitkommen:
 
 ```bash
-PDF_FORMS_OPERATOR_NAME='Vorname Nachname' PDF_FORMS_OPERATOR_ADDRESS='Strasse 1, 8000 Ort' PDF_FORMS_OPERATOR_EMAIL='kontakt@example.org' bash deploy/install.sh --domain formulare.example.org
+PDF_FORMS_OPERATOR_NAME='Vorname Nachname' PDF_FORMS_OPERATOR_EMAIL='kontakt@example.org' bash deploy/install.sh --domain formulare.example.org
 ```
 
 ### Aktualisieren
@@ -70,8 +70,10 @@ Das Skript fragt beim zweiten Lauf nichts mehr. Die Einstellungen bleiben, der D
 ### Angaben zum Betreiber ändern
 
 ```bash
-pdf-forms configure --operator-name 'Vorname Nachname' --operator-address 'Strasse 1, 8000 Ort' --operator-email 'kontakt@example.org'
+pdf-forms configure --operator-name 'Vorname Nachname' --operator-email 'kontakt@example.org'
 ```
+
+Die Postadresse ist freiwillig. Setzen mit `--operator-address 'Strasse 1, 8000 Ort'`, entfernen mit `--operator-address ''`.
 
 ```bash
 systemctl restart pdf-forms
@@ -156,7 +158,8 @@ Die Datei `/etc/pdf-forms/config.json` enthält den Schlüssel für die Sitzungs
 | `session_minutes` | `60` | Minuten ohne Aktivität, nach denen Sitzung und Dateien gelöscht werden |
 | `limit_per_hour` | `60` | Uploads und erstellte PDFs pro IP-Adresse und Stunde |
 | `max_documents` | `30` | PDFs, die alle Besucher zusammen gleichzeitig auf dem Server haben dürfen |
-| `operator_name`, `operator_address`, `operator_email` | leer | Betreiber für Impressum und Datenschutzerklärung. Ohne diese Angaben startet der Dienst nicht. |
+| `operator_name`, `operator_email` | leer | Betreiber für Impressum und Datenschutzerklärung. Ohne diese Angaben startet der Dienst nicht. |
+| `operator_address` | leer | Postadresse des Betreibers, freiwillig |
 | `cloudflare` | `false` | Cloudflare in der Datenschutzerklärung nennen |
 
 `work_dir`, `host`, `port`, `https`, `trusted_proxy`, `trusted_proxy_count`, die Angaben zum Betreiber und `cloudflare` lassen sich mit `pdf-forms configure` setzen (`pdf-forms configure --help` zeigt die Optionen), die übrigen Werte direkt in der Datei. Jede Änderung gilt nach `systemctl restart pdf-forms`. Wer den Port ändert und Caddy verwendet, passt ihn auch in `/etc/caddy/Caddyfile` an.
@@ -225,7 +228,7 @@ python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev
 ```
 
 ```bash
-python -m pdf_forms configure --operator-name 'Vorname Nachname' --operator-address 'Strasse 1, 8000 Ort' --operator-email 'kontakt@example.org'
+python -m pdf_forms configure --operator-name 'Vorname Nachname' --operator-email 'kontakt@example.org'
 ```
 
 ```bash

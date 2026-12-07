@@ -219,6 +219,14 @@ def test_legal_notice_names_the_operator_and_escapes_it(tmp_path):
     assert "Musterweg 1, 8000 Zürich" in html and 'href="mailto:kontakt@example.org"' in html
 
 
+def test_legal_pages_work_without_a_postal_address(tmp_path):
+    client = make_app(tmp_path, operator_address="").test_client()
+    for path in ("/impressum", "/datenschutz"):
+        html = client.get(path).get_data(as_text=True)
+        assert "Erika Muster<br>" in html and 'href="mailto:kontakt@example.org"' in html
+        assert "Musterweg" not in html and "<br>\n  <br>" not in html
+
+
 def test_privacy_policy_matches_the_settings(tmp_path):
     app = make_app(tmp_path, session_minutes=45, limit_per_hour=20)
     html = app.test_client().get("/datenschutz").get_data(as_text=True)

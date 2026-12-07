@@ -1,5 +1,7 @@
 <p class="address">
   {{ operator.name }}<br>
+  {%- if operator.address %}
   {{ operator.address }}<br>
+  {%- endif %}
   <a href="mailto:{{ operator.email }}">{{ operator.email }}</a>
 </p>

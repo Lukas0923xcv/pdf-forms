@@ -47,9 +47,23 @@ def test_configure_refuses_bad_operator_details(tmp_path):
     path = tmp_path / "config.json"
     result = run("configure", "--config", str(path), "--operator-email", "keine-adresse")
     assert result.returncode == 1 and "E-Mail" in result.stderr
+    result = run("configure", "--config", str(path), "--operator-email", "")
+    assert result.returncode == 1 and "E-Mail" in result.stderr
     result = run("configure", "--config", str(path), "--operator-name", "  ")
     assert result.returncode == 1 and "operator_name" in result.stderr
     assert not path.exists()
+
+
+def test_postal_address_is_optional(tmp_path):
+    path = tmp_path / "config.json"
+    result = run("configure", "--config", str(path), "--operator-name", "Erika Muster",
+                 "--operator-email", "kontakt@example.org")
+    assert result.returncode == 0 and "ready=yes" in result.stdout
+    assert run("configure", "--config", str(path), *OPERATOR).returncode == 0
+    assert configuration.load(path).operator_address == "Musterweg 1, 8000 Zürich"
+    result = run("configure", "--config", str(path), "--operator-address", "")
+    assert result.returncode == 0 and "ready=yes" in result.stdout
+    assert configuration.load(path).operator_address == ""
 
 
 def test_settings_from_before_without_operator_details_are_not_ready(tmp_path):
@@ -58,7 +72,7 @@ def test_settings_from_before_without_operator_details_are_not_ready(tmp_path):
     path.write_text(json.dumps({"password_hash": "scrypt:x", "secret_key": "k" * 64, "port": 9000}))
     config = configuration.load(path)
     assert config.port == 9000 and not config.ready
-    assert config.missing == ["operator_name", "operator_address", "operator_email"]
+    assert config.missing == ["operator_name", "operator_email"]
     assert run("configure", "--config", str(path), *OPERATOR).returncode == 0
     data = json.loads(path.read_text())
     assert "password_hash" not in data and data["secret_key"] == "k" * 64

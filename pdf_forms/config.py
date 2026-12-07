@@ -48,7 +48,7 @@ class Config:
     @property
     def missing(self) -> list[str]:
         """Settings the server cannot run without."""
-        names = ("secret_key", "operator_name", "operator_address", "operator_email")
+        names = ("secret_key", "operator_name", "operator_email")
         return [name for name in names if not getattr(self, name).strip()]
 
     @property

@@ -92,7 +92,7 @@ def _configure(args) -> int:
     if email is not None and not _EMAIL.match(email):
         print(f"«{email}» ist keine gültige E-Mail-Adresse.", file=sys.stderr)
         return 1
-    for name in ("operator_name", "operator_address"):
+    for name in ("operator_name",):
         if changes.get(name) == "":
             print(f"{name} darf nicht leer sein.", file=sys.stderr)
             return 1
@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     configure.add_argument("--trusted-proxy-count", type=int,
                            help="Anzahl Proxys hintereinander, 2 für Cloudflare vor dem eigenen Reverse Proxy")
     configure.add_argument("--operator-name", help="Name des Betreibers für Impressum und Datenschutzerklärung")
-    configure.add_argument("--operator-address", help="Postadresse des Betreibers, zum Beispiel «Strasse 1, 8000 Ort»")
+    configure.add_argument("--operator-address", help="Postadresse des Betreibers, freiwillig, leer zum Entfernen")
     configure.add_argument("--operator-email", help="E-Mail-Adresse für Anfragen")
     configure.add_argument("--cloudflare", choices=("yes", "no"),
                            help="yes, wenn die Seite über Cloudflare erreicht wird (steht dann in der Datenschutzerklärung)")
