@@ -1,0 +1,36 @@
+[Unit]
+Description=PDF-Formulare im Browser ausfüllen
+Documentation=https://github.com/Lukas0923xcv/pdf-forms
+After=network.target
+
+[Service]
+User=pdf-forms
+Group=pdf-forms
+WorkingDirectory=/opt/pdf-forms/app
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+# Temporäre Dateien eines Uploads bleiben im Arbeitsordner, den nur der Dienst lesen kann.
+Environment=TMPDIR=/var/lib/pdf-forms
+ExecStart=/opt/pdf-forms/venv/bin/python -m pdf_forms serve --config /etc/pdf-forms/config.json
+Restart=on-failure
+RestartSec=5
+# Exit-Code 2 heisst: Konfiguration fehlt oder ist fehlerhaft. Ein Neustart hilft dann nicht.
+RestartPreventExitStatus=2
+# Beim Stoppen löscht der Dienst alle hochgeladenen und erzeugten PDFs.
+TimeoutStopSec=20
+UMask=0077
+
+# Nur Absicherungen, die ohne Mount-Namespace auskommen. Ein unprivilegierter
+# LXC-Container ohne «nesting» kann keinen anlegen, und der Dienst würde mit
+# ProtectSystem=, PrivateTmp= oder ProtectHome= dort nicht starten.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

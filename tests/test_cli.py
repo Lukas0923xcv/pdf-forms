@@ -63,6 +63,47 @@ def test_broken_configuration_is_reported(tmp_path):
     assert result.returncode == 2 and "port" in result.stderr
 
 
+def test_configure_changes_settings_and_keeps_the_password(tmp_path):
+    path = tmp_path / "config.json"
+    assert run("set-password", "--config", str(path), stdin="Sehr geheim 2026\n").returncode == 0
+    before = configuration.load(path)
+
+    result = run("configure", "--config", str(path), "--work-dir", "/var/lib/pdf-forms", "--host", "0.0.0.0",
+                 "--port", "9100", "--https", "yes", "--trusted-proxy", "127.0.0.1")
+    assert result.returncode == 0, result.stderr
+    after = configuration.load(path)
+    assert (after.work_dir, after.host, after.port, after.https, after.trusted_proxy) == \
+        ("/var/lib/pdf-forms", "0.0.0.0", 9100, True, "127.0.0.1")
+    assert (after.password_hash, after.secret_key) == (before.password_hash, before.secret_key)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+    # the settings are printed, the secrets are not
+    shown = dict(line.split("=", 1) for line in result.stdout.splitlines())
+    assert shown == {"work_dir": "/var/lib/pdf-forms", "host": "0.0.0.0", "port": "9100", "https": "yes",
+                     "trusted_proxy": "127.0.0.1", "password": "yes"}
+    assert before.password_hash not in result.stdout and before.secret_key not in result.stdout
+
+    # only the named settings change, and an empty value clears the proxy
+    assert run("configure", "--config", str(path), "--https", "no", "--trusted-proxy", "").returncode == 0
+    again = configuration.load(path)
+    assert again.https is False and again.trusted_proxy == "" and again.port == 9100
+
+    # without options the file is only read
+    stamp = path.stat().st_mtime_ns
+    assert "port=9100" in run("configure", "--config", str(path)).stdout
+    assert path.stat().st_mtime_ns == stamp
+
+
+def test_configure_reports_a_missing_password_and_refuses_a_bad_port(tmp_path):
+    path = tmp_path / "config.json"
+    result = run("configure", "--config", str(path))
+    assert result.returncode == 0 and "password=no" in result.stdout
+    assert not path.exists()
+    result = run("configure", "--config", str(path), "--port", "70000")
+    assert result.returncode == 1 and "Port" in result.stderr
+    assert not path.exists()
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

@@ -34,7 +34,6 @@ class Config:
     max_pages: int = 100
     # files are deleted after this many minutes without activity
     session_minutes: int = 60
-    ocr_languages: str = "deu+fra+ita+eng"
 
     @property
     def ready(self) -> bool:
