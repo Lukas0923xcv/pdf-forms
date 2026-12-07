@@ -177,7 +177,7 @@ def test_uploads_stop_when_the_disk_is_nearly_full(app, browser, store):
     store.min_free_bytes = 1 << 62
     response = browser.upload(SRC.read_bytes())
     assert response.status_code == 503 and response.get_json()["error"]["code"] == "busy"
-    assert list(store.work_dir.iterdir()) == []
+    assert [p for p in store.work_dir.iterdir() if p.name != "tmp"] == []
 
 
 def test_changing_requests_need_the_csrf_token(app, browser):
@@ -236,6 +236,25 @@ def test_privacy_policy_matches_the_settings(tmp_path):
     assert "Cloudflare" not in html
     with_cdn = make_app(tmp_path, cloudflare=True).test_client().get("/datenschutz").get_data(as_text=True)
     assert "Cloudflare, Inc. (USA)" in with_cdn and "ausser an Cloudflare" in with_cdn
+    assert "Swiss-U.S. Data Privacy Framework und dem EU-U.S. Data Privacy Framework" in with_cdn
+    assert "Standardvertragsklauseln" in with_cdn
+    # the reverse proxy's logs: a fixed period, as the operator set it
+    assert "werden nach 14 Tagen gelöscht" in html and "nicht mehr gebraucht" not in html
+    other = make_app(tmp_path, proxy_log_days=7).test_client().get("/datenschutz").get_data(as_text=True)
+    assert "werden nach 7 Tagen gelöscht" in other
+
+
+def test_licence_page_names_the_installed_commit(tmp_path, monkeypatch):
+    from pdf_forms import web
+    revision = tmp_path / "REVISION"
+    monkeypatch.setattr(web, "REVISION_FILE", revision)
+    client = make_app(tmp_path).test_client()
+    assert "Commit" not in client.get("/lizenzen").get_data(as_text=True)
+    revision.write_text("7464c74d0c0ffee0123456789abcdef012345678 (geändert)\n")
+    page = client.get("/lizenzen").get_data(as_text=True)
+    assert "Commit 7464c74d0c0ffee0123456789abcdef012345678 (geändert)" in page
+    revision.write_text("<script>alert(1)</script>")
+    assert "Commit" not in client.get("/lizenzen").get_data(as_text=True)
 
 
 def test_terms_and_licences(app):
@@ -365,7 +384,7 @@ def test_rejected_uploads_leave_nothing_behind(browser, store):
     assert browser.upload(data, "zu.pdf").get_json()["error"]["code"] == "encrypted_pdf"
 
     assert browser.post("/api/documents", data={}, content_type="multipart/form-data").get_json()["error"]["code"] == "no_file"
-    assert list(store.work_dir.iterdir()) == []
+    assert [p for p in store.work_dir.iterdir() if p.name != "tmp"] == []
 
 
 def test_pdf_without_fields_is_ready_with_a_notice(browser):
@@ -396,7 +415,7 @@ def test_ending_the_session_deletes_the_files(browser, store):
     assert (store.work_dir / doc["id"] / "original.pdf").exists()
     assert browser.get("/api/session").get_json()["documents"] == 1
     assert browser.post("/api/session/end", json={}).status_code == 200
-    assert list(store.work_dir.iterdir()) == []
+    assert [p for p in store.work_dir.iterdir() if p.name != "tmp"] == []
     assert browser.get(f"/api/documents/{doc['id']}").status_code == 401
     assert browser.get("/api/session").get_json()["documents"] == 0
 
@@ -406,7 +425,7 @@ def test_idle_sessions_expire_and_their_files_are_deleted(browser, store):
     store.idle_seconds = 0.01
     time.sleep(0.05)
     store.sweep()
-    assert list(store.work_dir.iterdir()) == []
+    assert [p for p in store.work_dir.iterdir() if p.name != "tmp"] == []
     assert browser.get(f"/api/documents/{doc['id']}").status_code == 401
 
 
@@ -414,7 +433,7 @@ def test_deleting_a_document(browser, store):
     doc = browser.document()
     assert browser.delete(f"/api/documents/{doc['id']}").status_code == 200
     assert browser.get(f"/api/documents/{doc['id']}").status_code == 404
-    assert list(store.work_dir.iterdir()) == []
+    assert [p for p in store.work_dir.iterdir() if p.name != "tmp"] == []
 
 
 def test_work_directory_is_emptied_on_start(tmp_path):

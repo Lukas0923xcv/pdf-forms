@@ -9,20 +9,33 @@ Group=pdf-forms
 WorkingDirectory=/opt/pdf-forms/app
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
-# Temporäre Dateien eines Uploads bleiben im Arbeitsordner, den nur der Dienst lesen kann.
-Environment=TMPDIR=/var/lib/pdf-forms
+# Temporäre Dateien legt der Dienst selbst in <Arbeitsordner>/tmp ab. Der
+# Ordner wird bei jedem Start geleert, und jede Umwandlung hat darin einen
+# eigenen, den sie am Ende löscht.
 ExecStart=/opt/pdf-forms/venv/bin/python -m pdf_forms serve --config /etc/pdf-forms/config.json
 Restart=on-failure
 RestartSec=5
 # Exit-Code 2 heisst: Konfiguration fehlt oder ist fehlerhaft. Ein Neustart hilft dann nicht.
 RestartPreventExitStatus=2
 # Beim Stoppen löscht der Dienst alle hochgeladenen und erzeugten PDFs.
+# Laufende Umwandlungen (auch LibreOffice) gehören zur Control Group des
+# Dienstes und werden dabei mit beendet.
 TimeoutStopSec=20
+KillMode=control-group
 UMask=0077
 
-# Nur Absicherungen, die ohne Mount-Namespace auskommen. Ein unprivilegierter
-# LXC-Container ohne «nesting» kann keinen anlegen, und der Dienst würde mit
-# ProtectSystem=, PrivateTmp= oder ProtectHome= dort nicht starten.
+# Grenzen für den ganzen Dienst mit allen Umwandlungen. Höchstens zwei laufen
+# gleichzeitig, LibreOffice braucht je 200 bis 500 MB.
+MemoryHigh=900M
+MemoryMax=1200M
+TasksMax=256
+CPUQuota=200%
+
+# Hier nur Absicherungen, die ohne Mount-Namespace auskommen. Ein
+# unprivilegierter LXC-Container ohne «Nesting» kann keinen anlegen, und der
+# Dienst würde mit ProtectSystem=, PrivateTmp= oder ProtectHome= dort nicht
+# starten. Wo es geht, setzt deploy/install.sh diese zusätzlich in
+# pdf-forms.service.d/10-sandbox.conf, die Netzwerksperre in 20-network.conf.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
@@ -30,6 +43,10 @@ LockPersonality=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Umwandlungen legen einen eigenen User- und Netzwerk-Namespace an, um ohne
+# Netzwerk zu laufen. Andere Namespaces braucht der Dienst nicht.
+RestrictNamespaces=user net
+RemoveIPC=yes
 SystemCallArchitectures=native
 
 [Install]

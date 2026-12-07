@@ -25,6 +25,7 @@ CONFIG_DIR=/etc/pdf-forms
 CONFIG=$CONFIG_DIR/config.json
 WORK_DIR=/var/lib/pdf-forms
 UNIT=/etc/systemd/system/pdf-forms.service
+DROPIN_DIR=/etc/systemd/system/pdf-forms.service.d
 WRAPPER=/usr/local/bin/pdf-forms
 CADDYFILE=/etc/caddy/Caddyfile
 CADDY_MARK="# Verwaltet von pdf-forms (deploy/install.sh)"
@@ -245,6 +246,17 @@ for file in LICENSE README.md pyproject.toml requirements.txt requirements-dev.t
     [ ! -f "$SOURCE/$file" ] || cp "$SOURCE/$file" "$NEW/"
 done
 find "$NEW" \( -name __pycache__ -o -name .pytest_cache \) -type d -prune -exec rm -rf {} +
+# Der Commit, aus dem die Dateien stammen. Die Seite /lizenzen nennt ihn, und
+# er liegt im Archiv /quellcode.tar.gz, das der Dienst bei jedem Start aus
+# genau diesen Dateien baut.
+rm -f "$NEW/REVISION"
+if command -v git >/dev/null 2>&1 &&
+    commit=$(git -c safe.directory="$SOURCE" -C "$SOURCE" rev-parse HEAD 2>/dev/null); then
+    if [ -n "$(git -c safe.directory="$SOURCE" -C "$SOURCE" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+        commit="$commit (geändert)"
+    fi
+    printf '%s\n' "$commit" >"$NEW/REVISION"
+fi
 chown -R root:root "$NEW"
 chmod -R u=rwX,go=rX "$NEW"
 
@@ -298,6 +310,61 @@ PORT=$(setting port)
 
 step "Dienst einrichten"
 install -o root -g root -m 0644 "$SOURCE/deploy/pdf-forms.service" "$UNIT"
+install -d -o root -g root -m 0755 "$DROPIN_DIR"
+
+# Mount-Namespaces (PrivateTmp=, ProtectSystem= ...) gehen in einem
+# LXC-Container nur mit «Nesting». Ein Probelauf zeigt, ob systemd sie hier
+# anlegen kann. Sonst bleibt es bei den Absicherungen der Unit selbst.
+SANDBOX=no
+if systemd-run --quiet --wait --collect -p PrivateTmp=yes -p ProtectSystem=strict -p ProtectHome=yes \
+    -p PrivateDevices=yes /bin/true >/dev/null 2>&1; then
+    work_dir=$(setting work_dir)
+    case $work_dir in
+        /*) ;;
+        *) work_dir=$APP_DIR/$work_dir ;;
+    esac
+    sed "s|@WORK_DIR@|$work_dir|" "$SOURCE/deploy/pdf-forms-sandbox.conf" >"$DROPIN_DIR/10-sandbox.conf"
+    chmod 0644 "$DROPIN_DIR/10-sandbox.conf"
+    SANDBOX=yes
+else
+    rm -f "$DROPIN_DIR/10-sandbox.conf"
+fi
+
+# Netzwerksperre für den ganzen Dienst: Verbindungen nur mit localhost, dem
+# Reverse Proxy und der eigenen Adresse. systemd setzt sie mit BPF um. Wo der
+# Kernel das einem Container nicht erlaubt, bleibt sie wirkungslos, deshalb
+# prüft das Skript danach, ob ein Paket nach aussen gesperrt ist.
+NETLOCK=no
+proxy=$(setting trusted_proxy)
+listen=$(setting host)
+rm -f "$DROPIN_DIR/20-network.conf"
+if [ "$proxy" != "*" ] && { [ -n "$proxy" ] || [ "$listen" = 127.0.0.1 ] || [ "$listen" = localhost ]; }; then
+    {
+        echo "# Von deploy/install.sh geschrieben. Erlaubt sind nur localhost, der Reverse Proxy"
+        echo "# und die Adresse, an die der Dienst gebunden ist."
+        echo "[Service]"
+        echo "IPAddressDeny=any"
+        echo "IPAddressAllow=localhost"
+        if [ -n "$proxy" ] && [ "$proxy" != 127.0.0.1 ] && [ "$proxy" != localhost ]; then
+            echo "IPAddressAllow=$proxy"
+        fi
+        case $listen in
+            0.0.0.0 | "::" | "" | 127.0.0.1 | localhost) ;;
+            *) echo "IPAddressAllow=$listen" ;;
+        esac
+    } >"$DROPIN_DIR/20-network.conf"
+    chmod 0644 "$DROPIN_DIR/20-network.conf"
+    # Ein UDP-Paket an eine Testadresse (192.0.2.1, RFC 5737): ohne Sperre geht
+    # es hinaus, mit wirksamer Sperre lehnt der Kernel es ab.
+    probe='import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.sendto(b"x", ("192.0.2.1", 9))'
+    if systemd-run --quiet --wait --collect "$VENV/bin/python" -I -c "$probe" >/dev/null 2>&1 &&
+        ! systemd-run --quiet --wait --collect -p IPAddressDeny=any -p IPAddressAllow=localhost \
+            "$VENV/bin/python" -I -c "$probe" >/dev/null 2>&1; then
+        NETLOCK=yes
+    fi
+fi
 cat >"$WRAPPER" <<EOF
 #!/bin/sh
 # Verwaltungsbefehl für PDF-Formulare: pdf-forms configure [Optionen]
@@ -394,7 +461,26 @@ else
 fi
 say "  Status:     systemctl status pdf-forms"
 say "  Protokoll:  journalctl -u pdf-forms"
-say "  Angaben:    pdf-forms configure (Betreiber, Proxy, Cloudflare)"
+say "  Angaben:    pdf-forms configure (Betreiber, Proxy, Cloudflare, Protokolle des Proxy)"
+say ""
+if [ "$SANDBOX" = yes ]; then
+    say "  Sandbox:    PrivateTmp, ProtectSystem=strict und ProtectHome sind aktiv."
+else
+    say "  Sandbox:    Dieser Container kann keine Mount-Namespaces anlegen. PrivateTmp und"
+    say "              ProtectSystem bleiben aus. Abhilfe: im LXC-Container «Nesting» einschalten und"
+    say "              das Skript erneut ausführen."
+fi
+if journalctl -u pdf-forms -n 20 --no-pager 2>/dev/null | grep -q "ohne Netzwerkzugang"; then
+    say "  Netzwerk:   Umwandlungen laufen in einem eigenen Netzwerk-Namespace ohne Verbindung nach aussen."
+else
+    say "  Netzwerk:   Umwandlungen können kein eigenes Netzwerk-Namespace anlegen."
+fi
+if [ "$NETLOCK" = yes ]; then
+    say "              Der Dienst darf nur mit localhost und dem Reverse Proxy sprechen (IPAddressDeny)."
+else
+    say "              Ausgehende Verbindungen des Dienstes sind nicht gesperrt. Bitte die Firewall-Regeln"
+    say "              aus deploy/pdf-forms.nft einrichten (README.md, Abschnitt «Netzwerk sperren»)."
+fi
 say ""
 say "Bitte Impressum, Datenschutzerklärung und Nutzungsbedingungen auf der Webseite lesen"
 say "und prüfen, ob sie zum eigenen Betrieb passen (README.md, Abschnitt «Rechtliches»)."

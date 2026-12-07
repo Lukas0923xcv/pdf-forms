@@ -54,6 +54,8 @@ Passwörter gehen dem Umwandlungsprozess über eine Pipe zu. Sie landen weder in
 
 Jede Umwandlung läuft in einem eigenen Prozess mit Zeitlimit (5 Minuten), Grenzen für Rechenzeit und Dateigrösse und, wo der Kernel es dem Dienst erlaubt, ohne Netzwerk. Ein präpariertes Dokument kann so weder den Dienst lahmlegen noch Daten von anderswo nachladen. Höchstens zwei Umwandlungen laufen gleichzeitig, weitere warten.
 
+Jede Umwandlung bekommt einen eigenen temporären Ordner im Arbeitsordner. Er dient ihr als Home- und Temp-Verzeichnis und wird danach gelöscht, auch nach einem Absturz oder wenn das Zeitlimit abläuft. Dann beendet der Dienst die ganze Prozessgruppe. LibreOffice startet bei jeder Umwandlung mit einem neuen, leeren Profil in diesem Ordner. Makros, aktive Inhalte und das Aktualisieren verknüpfter Inhalte sind dort abgeschaltet. LibreOffice bekommt 80 Prozent des Zeitlimits. Hängt es länger, beendet die Umwandlung LibreOffice samt allen Hilfsprozessen und meldet eine Zeitüberschreitung.
+
 ## Installation auf Debian 13 (LXC)
 
 Voraussetzungen: Debian 13 mit systemd, Root-Zugang und während der Installation Zugriff auf die Debian-Paketquellen und auf PyPI. Die Installation belegt rund 900 MB, davon etwa 500 MB für LibreOffice (Writer, Calc, Impress) und seine Schriften. Der Dienst braucht im Leerlauf etwa 55 MB Arbeitsspeicher, eine Umwandlung mit LibreOffice oder pdf2docx kurzzeitig 200 bis 500 MB. Für den Container sind 1 GB Arbeitsspeicher sinnvoll.
@@ -78,7 +80,10 @@ Das Skript fragt nach Name und E-Mail des Betreibers, freiwillig nach seiner Pos
 2. Es legt den Systembenutzer `pdf-forms` an. Der Dienst läuft unter diesem Benutzer und hat keine Root-Rechte.
 3. Es kopiert das Programm samt Lizenz, README, Installer und Tests nach `/opt/pdf-forms/app` und installiert die Python-Pakete nach `/opt/pdf-forms/venv`. Aus diesem Ordner baut die Seite den Quellcode, den sie zum Herunterladen anbietet.
 4. Es schreibt `/etc/pdf-forms/config.json` (lesbar nur für root und den Dienst) und legt den Arbeitsordner `/var/lib/pdf-forms` an.
-5. Es richtet den systemd-Dienst `pdf-forms` ein, startet ihn und prüft, ob die Anwendung antwortet.
+5. Es richtet den systemd-Dienst `pdf-forms` ein, startet ihn und prüft, ob die Anwendung antwortet. Der Dienst darf höchstens 1200 MB Arbeitsspeicher, 256 Prozesse und zwei CPU-Kerne belegen und keine Rechte dazugewinnen.
+6. Es prüft, ob der Container Mount-Namespaces anlegen kann. Wenn ja, bekommt der Dienst ein eigenes `/tmp`, sieht das Dateisystem nur lesend (ausser dem Arbeitsordner) und sieht `/home`, `/root` und die Geräte nicht (`/etc/systemd/system/pdf-forms.service.d/10-sandbox.conf`). In einem unprivilegierten LXC-Container braucht das die Option «Nesting», siehe «Abschottung».
+7. Ist ein Reverse Proxy eingetragen oder lauscht der Dienst nur auf `127.0.0.1`, darf er nur noch mit localhost, dem Proxy und der Adresse sprechen, an die er gebunden ist (`20-network.conf`). Ob der Kernel diese Sperre durchsetzt, prüft das Skript mit einem Probelauf. Am Ende meldet es unter «Netzwerk», ob die Sperre greift.
+8. Es schreibt den installierten Commit in `/opt/pdf-forms/app/REVISION`. `/lizenzen` zeigt ihn an, und das Quellcode-Archiv enthält die Datei.
 
 Am Ende zeigt das Skript die Adresse an. Ohne Domain ist das `http://<IP des Containers>:8000`.
 
@@ -117,6 +122,60 @@ systemctl restart pdf-forms
 | Neustart | `systemctl restart pdf-forms` |
 | Einstellungen anzeigen | `pdf-forms configure` |
 
+Beim Start löscht der Dienst alles, was im Arbeitsordner von früher übrig ist. Im Betrieb prüft er alle 15 Sekunden den Ordner und löscht Sitzungen nach 60 Minuten ohne Aktivität sowie Dateien und Ordner, die zu keiner laufenden Sitzung gehören. Das gilt auch für Reste einer abgebrochenen Umwandlung.
+
+### Abschottung
+
+Der Dienst läuft als Systembenutzer `pdf-forms` ohne Root-Rechte, ohne Capabilities und mit `NoNewPrivileges`. Was der Installer zusätzlich einrichten konnte, steht am Ende seiner Ausgabe unter «Sandbox» und «Netzwerk».
+
+Meldet er bei «Sandbox», dass der Container keine Mount-Namespaces anlegen kann, fehlt in Proxmox die Option «Nesting». Auf dem Proxmox-Host, mit der Nummer des Containers statt `612`:
+
+```bash
+pct set 612 --features nesting=1
+```
+
+```bash
+pct reboot 612
+```
+
+Danach im Container `bash deploy/install.sh` noch einmal ausführen.
+
+### Netzwerk sperren
+
+Ein präpariertes Office-Dokument soll weder Server im LAN noch im Internet erreichen. Die Umwandlungen laufen deshalb, wo der Kernel es erlaubt, in einem eigenen Netzwerk-Namespace ohne Verbindung nach aussen, und der Installer setzt die Sperre aus «Installation», Punkt 7. Meldet er bei «Netzwerk», dass die Sperre nicht greift, oder soll eine zweite Sperre dazukommen, übernimmt das nftables im Container. Die Regeln in `deploy/pdf-forms.nft` blockieren jede Verbindung, die der Benutzer `pdf-forms` selbst aufbaut. Antworten an den Reverse Proxy und Verbindungen über localhost bleiben erlaubt, andere Programme im Container sind nicht betroffen.
+
+Als root im Container, im Ordner `pdf-forms`:
+
+```bash
+apt-get install -y nftables
+```
+
+```bash
+install -d /etc/nftables.d && install -m 0644 deploy/pdf-forms.nft /etc/nftables.d/pdf-forms.nft
+```
+
+```bash
+grep -q 'include "/etc/nftables.d/\*.nft"' /etc/nftables.conf || echo 'include "/etc/nftables.d/*.nft"' >> /etc/nftables.conf
+```
+
+```bash
+systemctl enable nftables && systemctl restart nftables
+```
+
+Prüfen:
+
+```bash
+nft list table inet pdf_forms
+```
+
+```bash
+runuser -u pdf-forms -- python3 -c "import socket; socket.create_connection(('10.0.0.1', 80), 3)"
+```
+
+Der zweite Befehl muss sofort mit `PermissionError` enden. Eine Zeitüberschreitung oder ein anderer Fehler heisst, dass die Regel nicht greift. Die Seite selbst muss über den Proxy weiter erreichbar sein.
+
+Wer zusätzlich auf dem Proxmox-Host sperren will, kann in der Firewall des Containers ausgehende Verbindungen ins LAN verbieten. Das trifft dann aber den ganzen Container, auch `apt`.
+
 ## HTTPS
 
 Ohne HTTPS gehen PDFs und Eingaben unverschlüsselt über das Netz, und jeder auf dem Weg kann sie mitlesen. Für eine Seite im Internet kommt das nicht in Frage. Für HTTPS gibt es zwei Wege.
@@ -154,6 +213,35 @@ location / {
 
 Mit `https yes` funktioniert die Seite nur noch über den Proxy. Ein direkter Aufruf von `http://<IP>:8000` endet beim Hochladen mit «Die Sitzung ist abgelaufen», weil der Browser das Cookie über HTTP nicht zurückschickt.
 
+### Protokolle des Proxy
+
+Die Datenschutzerklärung sagt, dass der Reverse Proxy Aufrufe mit IP-Adresse protokolliert und die Protokolle nach 14 Tagen löscht. Die Frist ändert `pdf-forms configure --proxy-log-days 7`. Der Proxy muss sich daran halten. Der Nginx Proxy Manager hebt Zugriffsprotokolle von Haus aus mehrere Wochen auf und Fehlerprotokolle, die ebenfalls IP-Adressen enthalten, noch länger.
+
+Die Rotation steht in einer logrotate-Datei auf dem Rechner mit dem Nginx Proxy Manager, nicht im Container von pdf-forms. Läuft er direkt im Container (zum Beispiel aus einem Proxmox-Skript), findet sie:
+
+```bash
+grep -rl /data/logs /etc/logrotate.d/
+```
+
+Läuft er in Docker, liegt sie im Image unter `/etc/logrotate.d/nginx-proxy-manager`:
+
+```bash
+docker exec <Container> cat /etc/logrotate.d/nginx-proxy-manager
+```
+
+Den Inhalt dieser Datei durch `deploy/proxy-logrotate.conf` ersetzen und eine `su`-Zeile aus der alten Datei übernehmen. Unter Docker geht eine Änderung im Container beim nächsten Update verloren. Dort gehört die Datei als Volume in die `docker-compose.yml`:
+
+```yaml
+    volumes:
+      - ./proxy-logrotate.conf:/etc/logrotate.d/nginx-proxy-manager:ro
+```
+
+Ob es wirkt, zeigt nach zwei Wochen dieser Befehl auf dem Proxy-Rechner (unter Docker mit `docker exec`). Er darf nichts ausgeben:
+
+```bash
+find /data/logs -type f -mtime +14
+```
+
 ### Cloudflare vor dem eigenen Proxy
 
 Läuft die Seite zusätzlich über Cloudflare (orange Wolke im DNS), stehen zwei Proxys hintereinander. Dann gehören zwei Einstellungen dazu:
@@ -168,7 +256,9 @@ systemctl restart pdf-forms
 
 `--trusted-proxy-count 2` lässt die Anwendung die Adresse des Besuchers aus `X-Forwarded-For` lesen. Mit dem Standardwert 1 sähe sie die Adresse eines Cloudflare-Servers, und alle Besucher, die über denselben Cloudflare-Server kommen, teilten sich die Grenze pro Adresse. Wer den eigenen Proxy unter Umgehung von Cloudflare direkt anspricht, kann mit diesem Wert eine falsche Adresse angeben und so die Grenze pro Adresse umgehen. Die Grenze für alle Besucher zusammen gilt trotzdem.
 
-`--cloudflare yes` nimmt Cloudflare in die Datenschutzerklärung auf. Cloudflare entschlüsselt den Verkehr und sieht hochgeladene PDFs und Eingaben im Klartext. Wer das nicht will, stellt den DNS-Eintrag auf «DNS only» (graue Wolke) und `--cloudflare no`.
+`--cloudflare yes` nimmt Cloudflare in die Datenschutzerklärung auf, mit dem Hinweis auf die Zertifizierung nach dem Swiss-U.S. und dem EU-U.S. Data Privacy Framework. Cloudflare entschlüsselt den Verkehr und sieht hochgeladene PDFs und Eingaben im Klartext. Wer das nicht will, stellt den DNS-Eintrag auf «DNS only» (graue Wolke) und `--cloudflare no`.
+
+Mit Cloudflare gehört im Dashboard unter «Scrape Shield» die «Email Address Obfuscation» ausgeschaltet. Sonst ersetzt Cloudflare die E-Mail-Adresse in Impressum und Datenschutzerklärung durch «[email protected]» und ein Skript, das sie erst im Browser wieder einsetzt. Ohne JavaScript und für Programme, die den Quelltext lesen, fehlt dann die Kontaktangabe, die das Impressum direkt zeigen muss. Das Skript kommt von Cloudflare und ist nicht Teil dieser Anwendung.
 
 ## Einstellungen
 
@@ -190,8 +280,9 @@ Die Datei `/etc/pdf-forms/config.json` enthält den Schlüssel für die Sitzungs
 | `operator_name`, `operator_email` | leer | Betreiber für Impressum und Datenschutzerklärung. Ohne diese Angaben startet der Dienst nicht. |
 | `operator_address` | leer | Postadresse des Betreibers, freiwillig |
 | `cloudflare` | `false` | Cloudflare in der Datenschutzerklärung nennen |
+| `proxy_log_days` | `14` | Tage, nach denen der Reverse Proxy seine Protokolle löscht, für die Datenschutzerklärung |
 
-`work_dir`, `host`, `port`, `https`, `trusted_proxy`, `trusted_proxy_count`, die Angaben zum Betreiber und `cloudflare` lassen sich mit `pdf-forms configure` setzen (`pdf-forms configure --help` zeigt die Optionen), die übrigen Werte direkt in der Datei. Jede Änderung gilt nach `systemctl restart pdf-forms`. Wer den Port ändert und Caddy verwendet, passt ihn auch in `/etc/caddy/Caddyfile` an.
+`work_dir`, `host`, `port`, `https`, `trusted_proxy`, `trusted_proxy_count`, die Angaben zum Betreiber, `cloudflare` und `proxy_log_days` lassen sich mit `pdf-forms configure` setzen (`pdf-forms configure --help` zeigt die Optionen), die übrigen Werte direkt in der Datei. Jede Änderung gilt nach `systemctl restart pdf-forms`. Wer den Port ändert und Caddy verwendet, passt ihn auch in `/etc/caddy/Caddyfile` an.
 
 ## Grenzen
 
@@ -220,21 +311,25 @@ Hochgeladene und erzeugte Dateien liegen nur im Arbeitsordner `/var/lib/pdf-form
 - nach 60 Minuten ohne Aktivität,
 - beim Starten und beim Stoppen des Dienstes.
 
+Der Dienst prüft das alle 15 Sekunden direkt auf der Platte. Temporäre Dateien der Umwandlungen liegen ebenfalls im Arbeitsordner und verschwinden mit dem Ende der Umwandlung.
+
 Als Aktivität zählt auch das Ausfüllen: Solange jemand im Formular tippt oder in «Felder prüfen» arbeitet, meldet sich die Seite alle paar Minuten beim Server. Die Eingaben selbst stehen bis zum Erstellen des PDF nur im Browser. Beim Neuladen oder Schliessen der Seite mit einem offenen Formular fragt der Browser deshalb nach.
 
 Eine Sitzung entsteht auf dem Server erst mit dem ersten Upload. Wer die Seite nur ansieht, bekommt ein Cookie mit einem Sicherheitsmerkmal und hinterlässt sonst nichts. IP-Adressen hält die Anwendung nur im Arbeitsspeicher, um die Grenze pro Stunde zu zählen, und vergisst sie nach einer Stunde.
 
-Die Anwendung baut im Betrieb keine Verbindungen nach aussen auf. Es gibt keine Telemetrie, und die Webseite lädt nichts von fremden Servern. Das Protokoll enthält keine Dateinamen, keine Formularinhalte und keine IP-Adressen. Bei einem unerwarteten Fehler steht dort die Fehlermeldung des Programms.
+Die Anwendung baut im Betrieb keine Verbindungen nach aussen auf. Es gibt keine Telemetrie, und die Webseite lädt nichts von fremden Servern. Das Protokoll enthält keine Dateinamen, keine Formularinhalte und keine IP-Adressen. Bei einem unerwarteten Fehler steht dort, wo im Programm er auftrat, und die Art des Fehlers, aber nicht die Meldung selbst, weil sie Teile einer Datei enthalten kann. IP-Adressen, die trotzdem in eine Zeile geraten, ersetzt das Protokoll durch `[Adresse]`.
+
+Der Reverse Proxy protokolliert Aufrufe mit IP-Adresse. Die Frist dafür nennt die Datenschutzerklärung, siehe «Protokolle des Proxy».
 
 ## Rechtliches
 
 Die Seite bringt vier Seiten mit, die in der Fusszeile verlinkt sind: `/impressum`, `/datenschutz`, `/nutzungsbedingungen` und `/lizenzen`. Die Texte setzen die Angaben zum Betreiber, die Löschfrist und die Grenzen aus der Konfiguration ein. Sie sind für einen kostenlosen Betrieb in der Schweiz geschrieben, der auch Besuchende aus der EU erreicht. Eine Rechtsberatung ersetzen sie nicht. Vor dem Betrieb gehören sie gelesen und mit dem eigenen Aufbau verglichen:
 
-- Die Datenschutzerklärung sagt, dass der vorgeschaltete Webserver Aufrufe protokolliert und die Protokolle löscht, sobald sie nicht mehr gebraucht werden. Das muss zur Einstellung des eigenen Proxy passen, zum Beispiel zur Aufbewahrung der Zugriffsprotokolle im Nginx Proxy Manager.
+- Die Datenschutzerklärung sagt, dass der vorgeschaltete Webserver Aufrufe protokolliert und die Protokolle nach 14 Tagen löscht (`proxy_log_days`). Das muss zur Einstellung des eigenen Proxy passen, siehe «Protokolle des Proxy».
 - Läuft die Seite über Cloudflare, gehört `--cloudflare yes` gesetzt (siehe «Cloudflare vor dem eigenen Proxy»).
 - Sicherungen des Containers, etwa Backups in Proxmox, können PDFs enthalten, die zum Zeitpunkt der Sicherung in Arbeit waren. Die Datenschutzerklärung erwähnt keine Sicherungen. Deshalb gehört `/var/lib/pdf-forms` aus den Backups ausgeschlossen.
 
-Die Anwendung steht unter der GNU Affero General Public License. Wer sie im Netz anbietet, muss den Besuchern den Quellcode der laufenden Fassung zugänglich machen, auch mit eigenen Änderungen. Das übernimmt `/quellcode.tar.gz`: Die Seite packt dafür die Dateien, aus denen der Dienst läuft. `/lizenzen` nennt zudem die verwendeten Komponenten mit Version, Lizenz und Quelle.
+Die Anwendung steht unter der GNU Affero General Public License. Wer sie im Netz anbietet, muss den Besuchern den Quellcode der laufenden Fassung zugänglich machen, auch mit eigenen Änderungen. Das übernimmt `/quellcode.tar.gz`: Die Seite packt dafür beim Start die Dateien, aus denen der Dienst läuft, samt `REVISION` mit dem installierten Commit. Nach jedem `bash deploy/install.sh` entspricht das Archiv also der neuen Fassung. Den Lizenztext liefert `/lizenz.txt`. `/lizenzen` nennt zudem die verwendeten Komponenten mit Version, Lizenz und Quelle.
 
 ## Entfernen
 
@@ -243,7 +338,7 @@ systemctl disable --now pdf-forms
 ```
 
 ```bash
-rm -rf /opt/pdf-forms /etc/pdf-forms /var/lib/pdf-forms /etc/systemd/system/pdf-forms.service /usr/local/bin/pdf-forms
+rm -rf /opt/pdf-forms /etc/pdf-forms /var/lib/pdf-forms /etc/systemd/system/pdf-forms.service /etc/systemd/system/pdf-forms.service.d /usr/local/bin/pdf-forms /etc/nftables.d/pdf-forms.nft
 ```
 
 ```bash

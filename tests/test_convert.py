@@ -460,7 +460,7 @@ def test_options_reach_the_process(tmp_path):
     jobs.run(tmp_path, "page-numbers", [FLAT], tmp_path / "ergebnis.pdf", options={"style": "seite-n"}, max_pages=10)
     assert "Seite 2" in texts(tmp_path / "ergebnis.pdf")[1]
     # the job, with its passwords, is never written to a file
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["ergebnis.pdf", "home"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["ergebnis.pdf"]
 
 
 # ------------------------------------------------ text, signature, redaction

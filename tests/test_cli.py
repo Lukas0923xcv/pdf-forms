@@ -97,11 +97,12 @@ def test_configure_changes_only_the_named_settings(tmp_path):
 
     result = run("configure", "--config", str(path), "--work-dir", "/var/lib/pdf-forms", "--host", "0.0.0.0",
                  "--port", "9100", "--https", "yes", "--trusted-proxy", "10.0.100.10", "--trusted-proxy-count", "2",
-                 "--cloudflare", "yes")
+                 "--cloudflare", "yes", "--proxy-log-days", "7")
     assert result.returncode == 0, result.stderr
     after = configuration.load(path)
     assert (after.work_dir, after.host, after.port, after.https, after.trusted_proxy, after.trusted_proxy_count,
             after.cloudflare) == ("/var/lib/pdf-forms", "0.0.0.0", 9100, True, "10.0.100.10", 2, True)
+    assert after.proxy_log_days == 7
     assert after.secret_key == before.secret_key and after.operator_email == before.operator_email
     assert stat.S_IMODE(path.stat().st_mode) == 0o640
 
@@ -110,7 +111,7 @@ def test_configure_changes_only_the_named_settings(tmp_path):
     assert shown == {"work_dir": "/var/lib/pdf-forms", "host": "0.0.0.0", "port": "9100", "https": "yes",
                      "trusted_proxy": "10.0.100.10", "trusted_proxy_count": "2", "operator_name": "Erika Muster",
                      "operator_address": "Musterweg 1, 8000 Zürich", "operator_email": "kontakt@example.org",
-                     "cloudflare": "yes", "ready": "yes"}
+                     "cloudflare": "yes", "proxy_log_days": "7", "ready": "yes"}
     assert before.secret_key not in result.stdout
 
     # an empty value clears the proxy
@@ -180,3 +181,10 @@ def test_server_runs_and_cleans_up_on_sigterm(tmp_path):
             server.kill()
         output = server.stdout.read()
     assert data["secret_key"] not in output
+
+
+def test_proxy_log_days_must_be_sensible(tmp_path):
+    path = tmp_path / "config.json"
+    for days in ("0", "400"):
+        result = run("configure", "--config", str(path), "--proxy-log-days", days)
+        assert result.returncode == 1 and "--proxy-log-days" in result.stderr

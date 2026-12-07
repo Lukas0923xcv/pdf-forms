@@ -26,7 +26,7 @@
 
 <h2>IP-Adresse und Protokolle</h2>
 <p>Bei jedem Aufruf übermittelt Ihr Browser technische Angaben, darunter Ihre IP-Adresse. Die Anwendung verwendet die IP-Adresse nur, um die Uploads und erzeugten Dateien pro Adresse zu zählen (höchstens {{ limit_per_hour }} pro Stunde). Das schützt den Dienst vor Missbrauch. Die Zählung liegt nur im Arbeitsspeicher und ist nach einer Stunde vergessen. In ihr Protokoll schreibt die Anwendung weder IP-Adressen noch Dateinamen noch Formularinhalte.</p>
-<p>Vor der Anwendung steht ein Webserver, der die verschlüsselte Verbindung herstellt (Reverse Proxy). Er protokolliert Aufrufe mit IP-Adresse, Zeitpunkt, aufgerufener Adresse und Browserkennung. Diese Protokolle dienen dem Betrieb und der Sicherheit und werden gelöscht, sobald sie dafür nicht mehr gebraucht werden.</p>
+<p>Vor der Anwendung steht ein Webserver, der die verschlüsselte Verbindung herstellt (Reverse Proxy). Er protokolliert Aufrufe mit IP-Adresse, Zeitpunkt, aufgerufener Adresse und Browserkennung. Diese Protokolle dienen dem Betrieb und der Sicherheit und werden nach {{ proxy_log_days }} Tagen gelöscht.</p>
 
 <h2>Cookies</h2>
 <p>Die Anwendung setzt ein einziges Cookie namens «pdf_forms». Es enthält eine zufällige Kennung Ihrer Sitzung und ein Sicherheitsmerkmal gegen gefälschte Anfragen. Ohne dieses Cookie funktioniert die Seite nicht. Es läuft {{ minutes }} Minuten nach Ihrer letzten Aktivität ab.</p>
@@ -34,7 +34,7 @@
 
 {% if cloudflare %}
 <h2>Cloudflare</h2>
-<p>Die Seite wird über das Netzwerk von Cloudflare, Inc. (USA) ausgeliefert. Alle Anfragen und Antworten laufen über Server von Cloudflare, auch die hochgeladenen PDFs, Ihre Eingaben und die erzeugten PDFs. Cloudflare entschlüsselt die Verbindung dafür und erhält Ihre IP-Adresse und technische Angaben zu Ihrem Browser. Cloudflare kann eigene Cookies setzen, etwa zur Abwehr automatisierter Zugriffe. Die Daten können dabei auch in den USA und in anderen Ländern bearbeitet werden. Einzelheiten stehen in der <a href="https://www.cloudflare.com/privacypolicy/">Datenschutzerklärung von Cloudflare</a>.</p>
+<p>Die Seite wird über das Netzwerk von Cloudflare, Inc. (USA) ausgeliefert. Alle Anfragen und Antworten laufen über Server von Cloudflare, auch die hochgeladenen PDFs, Ihre Eingaben und die erzeugten PDFs. Cloudflare entschlüsselt die Verbindung dafür und erhält Ihre IP-Adresse und technische Angaben zu Ihrem Browser. Cloudflare kann eigene Cookies setzen, etwa zur Abwehr automatisierter Zugriffe. Die Daten können dabei auch in den USA und in anderen Ländern bearbeitet werden. Cloudflare ist nach dem Swiss-U.S. Data Privacy Framework und dem EU-U.S. Data Privacy Framework zertifiziert und verwendet für Übermittlungen in weitere Drittländer Standardvertragsklauseln. Einzelheiten stehen in der <a href="https://www.cloudflare.com/privacypolicy/">Datenschutzerklärung von Cloudflare</a>.</p>
 {% endif %}
 
 <h2>Rechtsgrundlage für Besuchende aus der EU und dem EWR</h2>

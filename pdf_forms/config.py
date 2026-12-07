@@ -44,6 +44,9 @@ class Config:
     operator_email: str = ""
     # the site is reached through Cloudflare: named in the privacy policy
     cloudflare: bool = False
+    # days the reverse proxy keeps its access logs, as the privacy policy
+    # states; the proxy's log rotation has to match (see README)
+    proxy_log_days: int = 14
 
     @property
     def missing(self) -> list[str]:
@@ -77,7 +80,7 @@ def load(path: str | Path | None = None) -> Config:
             raise ValueError(f"{path}: «{item.name}» hat den falschen Typ")
         setattr(config, item.name, value)
     for name in ("port", "max_upload_mb", "max_pages", "session_minutes", "limit_per_hour", "max_documents",
-                 "trusted_proxy_count"):
+                 "trusted_proxy_count", "proxy_log_days"):
         if getattr(config, name) < 1:
             raise ValueError(f"{path}: «{name}» muss grösser als 0 sein")
     return config

@@ -1,0 +1,20 @@
+#!/usr/sbin/nft -f
+# Sperrt alle Verbindungen, die der Dienst pdf-forms selbst aufbaut, auch die
+# von LibreOffice und anderen Umwandlungen. Antworten auf eingehende Anfragen
+# (vom Reverse Proxy) und Verbindungen über localhost bleiben erlaubt. So kann
+# ein präpariertes Dokument weder Server im LAN noch im Internet erreichen.
+#
+# Einrichten im Container (als root):
+#   apt-get install -y nftables
+#   install -m 0644 deploy/pdf-forms.nft /etc/nftables.d/pdf-forms.nft
+#   (siehe README, Abschnitt «Netzwerk sperren»)
+table inet pdf_forms
+delete table inet pdf_forms
+table inet pdf_forms {
+	chain output {
+		type filter hook output priority filter; policy accept;
+		meta skuid "pdf-forms" ct state established,related accept
+		meta skuid "pdf-forms" oifname "lo" accept
+		meta skuid "pdf-forms" counter reject
+	}
+}

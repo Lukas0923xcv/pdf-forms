@@ -154,9 +154,9 @@ def test_other_visitors_cannot_see_a_conversion(app, browser):
 
 def test_ending_the_session_deletes_conversions(app, browser, tmp_path):
     job = run(browser, "pdf-to-images", (FLAT.read_bytes(), "Kurs.pdf"))
-    assert any((tmp_path / "work").iterdir())
+    assert any(p.name != "tmp" for p in (tmp_path / "work").iterdir())
     browser.post("/api/session/end", json={})
-    assert not any((tmp_path / "work").iterdir())
+    assert not any(p.name != "tmp" for p in (tmp_path / "work").iterdir())
     assert browser.get(f"/api/documents/{job['id']}").status_code == 401
 
 

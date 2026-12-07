@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import re
 import signal
 import sys
+import tempfile
 
 from . import __version__, config as configuration
 
@@ -28,13 +30,28 @@ def _serve(args) -> int:
     if args.port:
         config.port = args.port
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from . import logs
+    logs.setup()
     from waitress import serve
 
-    from .web import create_app
+    from . import convert, web
 
-    app = create_app(config)
+    app = web.create_app(config)
     state = app.extensions["pdf_forms"]
+    log = logging.getLogger("pdf_forms")
+    # Temporary files of the web process, such as large uploads waitress
+    # buffers, go into the work directory, which is emptied at every start.
+    tmp = str(state["store"].tmp_dir)
+    os.environ["TMPDIR"] = tmp
+    tempfile.tempdir = tmp
+    # The archive /quellcode.tar.gz offers is built now, from the files this
+    # process was started from, so it matches the running code.
+    web.source_archive()
+    if convert.isolation_works():
+        log.info("Umwandlungen laufen ohne Netzwerkzugang (eigener Namespace)")
+    else:
+        log.warning("Der Kernel erlaubt keinen eigenen Netzwerk-Namespace für Umwandlungen. "
+                    "Ausgehende Verbindungen bitte per Firewall sperren (siehe README).")
 
     def terminate(_signum, _frame):
         # Unwind through serve() so that the uploaded files are deleted.
@@ -50,7 +67,8 @@ def _serve(args) -> int:
             trusted_proxy_headers={"x-forwarded-for", "x-forwarded-proto", "x-forwarded-host"},
             clear_untrusted_proxy_headers=True,
         )
-    logging.getLogger("pdf_forms").info("pdf-forms %s, Arbeitsordner %s", __version__, state["store"].work_dir)
+    log.info("pdf-forms %s (%s), Arbeitsordner %s", __version__, web.source_revision() or "Revision unbekannt",
+             state["store"].work_dir)
     try:
         serve(app, **options)
     except KeyboardInterrupt:
@@ -80,10 +98,14 @@ def _configure(args) -> int:
         "operator_address": None if args.operator_address is None else " ".join(args.operator_address.split()),
         "operator_email": None if args.operator_email is None else args.operator_email.strip(),
         "cloudflare": None if args.cloudflare is None else args.cloudflare == "yes",
+        "proxy_log_days": args.proxy_log_days,
     }
     changes = {name: value for name, value in changes.items() if value is not None}
     if "port" in changes and not 1 <= changes["port"] <= 65535:
         print("Der Port muss zwischen 1 und 65535 liegen.", file=sys.stderr)
+        return 1
+    if "proxy_log_days" in changes and not 1 <= changes["proxy_log_days"] <= 365:
+        print("--proxy-log-days muss zwischen 1 und 365 liegen.", file=sys.stderr)
         return 1
     if "trusted_proxy_count" in changes and not 1 <= changes["trusted_proxy_count"] <= 5:
         print("--trusted-proxy-count muss zwischen 1 und 5 liegen.", file=sys.stderr)
@@ -115,6 +137,7 @@ def _configure(args) -> int:
     print(f"operator_address={config.operator_address}")
     print(f"operator_email={config.operator_email}")
     print(f"cloudflare={'yes' if config.cloudflare else 'no'}")
+    print(f"proxy_log_days={config.proxy_log_days}")
     print(f"ready={'yes' if config.ready else 'no'}")
     return 0
 
@@ -143,6 +166,9 @@ def main(argv: list[str] | None = None) -> int:
     configure.add_argument("--operator-email", help="E-Mail-Adresse für Anfragen")
     configure.add_argument("--cloudflare", choices=("yes", "no"),
                            help="yes, wenn die Seite über Cloudflare erreicht wird (steht dann in der Datenschutzerklärung)")
+    configure.add_argument("--proxy-log-days", type=int,
+                           help="Tage, nach denen der Reverse Proxy seine Zugriffsprotokolle löscht "
+                                "(steht in der Datenschutzerklärung, Standard 14)")
     configure.set_defaults(run=_configure)
     args = parser.parse_args(argv)
     return args.run(args)

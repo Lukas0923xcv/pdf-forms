@@ -4,6 +4,11 @@ Everything lives in memory and in the work directory. The work directory is
 emptied when the service starts and stops; a session's files are deleted when
 the visitor ends the session and after a period without activity.
 
+The sweep also looks at the disk itself: a directory that no document in
+memory accounts for, and a temporary file older than the idle time, are
+deleted as well. So nothing outlives the idle time by more than one sweep,
+even after an error.
+
 A session only exists on the server once it has uploaded a file. Visitors
 who only look at the page leave nothing behind.
 """
@@ -27,6 +32,8 @@ from .analyze import Analysis
 _ID = re.compile(r"^[A-Za-z0-9_-]{20,40}$")
 MAX_DOCUMENTS_PER_SESSION = 5
 MIN_FREE_BYTES = 512 * 1024 * 1024
+TMP_DIR = "tmp"                 # temporary files of the web process
+ORPHAN_GRACE_SECONDS = 60       # a directory being created is not yet in memory
 
 
 @dataclass
@@ -69,6 +76,7 @@ class Store:
         self._sessions: dict[str, float] = {}
         self._entries: dict[str, Entry] = {}
         self.work_dir.mkdir(parents=True, exist_ok=True)
+        self.tmp_dir = self.work_dir / TMP_DIR
         self.clear()
 
     # ---------------------------------------------------------------- sessions
@@ -144,23 +152,62 @@ class Store:
     # ------------------------------------------------------------------ expiry
 
     def sweep(self) -> None:
-        """Delete the files of sessions without recent activity."""
+        """Delete the files of sessions without recent activity, and
+        whatever lies on disk without a document in memory."""
         now = time.monotonic()
         with self._lock:
             for sid, seen in list(self._sessions.items()):
                 if now - seen > self.idle_seconds:
                     self.end_session(sid)
+            known = set(self._entries)
+        wall = time.time()
+        for child in self._own_dirs():
+            if child.name in known:
+                continue
+            try:
+                age = wall - child.stat().st_mtime
+            except OSError:
+                continue
+            if age > ORPHAN_GRACE_SECONDS:
+                shutil.rmtree(child, ignore_errors=True)
+        self._sweep_tmp(wall - self.idle_seconds)
+
+    def _own_dirs(self) -> list[Path]:
+        # Only directories this store names itself, in case the work
+        # directory points at something else by mistake.
+        try:
+            return [c for c in self.work_dir.iterdir()
+                    if c.is_dir() and not c.is_symlink() and _ID.match(c.name)]
+        except OSError:
+            return []
+
+    def _sweep_tmp(self, older_than: float) -> None:
+        try:
+            children = list(self.tmp_dir.iterdir())
+        except OSError:
+            return
+        for child in children:
+            try:
+                if child.lstat().st_mtime > older_than:
+                    continue
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    child.unlink()
+            except OSError:
+                continue
 
     def clear(self) -> None:
         """Forget every session and delete everything this store has written."""
         with self._lock:
             self._sessions.clear()
             self._entries.clear()
-            for child in self.work_dir.iterdir():
-                # Only directories this store names itself are removed, in
-                # case the work directory points at something else by mistake.
-                if child.is_dir() and not child.is_symlink() and _ID.match(child.name):
-                    shutil.rmtree(child, ignore_errors=True)
+            for child in self._own_dirs():
+                shutil.rmtree(child, ignore_errors=True)
+            if self.tmp_dir.is_symlink():
+                self.tmp_dir.unlink()
+            shutil.rmtree(self.tmp_dir, ignore_errors=True)
+            self.tmp_dir.mkdir(mode=0o700, exist_ok=True)
 
     def stats(self) -> dict:
         with self._lock:

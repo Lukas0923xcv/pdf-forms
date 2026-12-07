@@ -55,8 +55,10 @@ LICENSE = ROOT / "LICENSE"
 REPOSITORY = "https://github.com/Lukas0923xcv/pdf-forms"
 
 # What the source archive holds: everything the installer puts on the server.
-SOURCE_ITEMS = ("LICENSE", "README.md", "pyproject.toml", "requirements.txt", "requirements-dev.txt",
+SOURCE_ITEMS = ("LICENSE", "README.md", "REVISION", "pyproject.toml", "requirements.txt", "requirements-dev.txt",
                 "pdf_forms", "deploy", "scripts", "tests")
+# Written by the installer: the commit the installed files come from.
+REVISION_FILE = ROOT / "REVISION"
 
 # Third-party software in the running service, for the licence page.
 COMPONENTS = (
@@ -176,6 +178,16 @@ def source_archive() -> bytes:
         return _source_cache[0]
 
 
+def source_revision() -> str:
+    """The commit the running code was installed from, as the installer
+    recorded it. Empty when it is not known (for example in development)."""
+    try:
+        text = REVISION_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return text if re.fullmatch(r"[0-9a-f]{7,40}( \(geändert\))?", text) else ""
+
+
 def _office_version() -> str:
     for package in ("libreoffice-core-nogui", "libreoffice-core"):
         try:
@@ -289,7 +301,9 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
 
     if sweeper:
         def sweep_loop() -> None:
-            while not stop.wait(60):
+            # Often enough that files go at most a quarter of a minute
+            # after the idle time the privacy policy names.
+            while not stop.wait(15):
                 try:
                     store.sweep()
                 except Exception:
@@ -321,6 +335,8 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
             "max_upload_mb": config.max_upload_mb,
             "max_pages": config.max_pages,
             "version": __version__,
+            "revision": source_revision(),
+            "proxy_log_days": config.proxy_log_days,
             "repository": REPOSITORY,
             **extra,
         }

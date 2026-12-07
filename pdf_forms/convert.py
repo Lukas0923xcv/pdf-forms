@@ -20,9 +20,12 @@ import logging
 import os
 import resource
 import shutil
+import signal
 import struct
 import subprocess
 import sys
+import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -62,17 +65,27 @@ _ODF_TYPES = {
 _OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 IMAGE_TYPES = (".jpg", ".jpeg", ".png")
 
-# LibreOffice settings for every conversion: no macros, no update check, no
-# loading of linked content from elsewhere.
+# The profile every conversion starts with: no macros, no active content
+# (OLE, DDE), no update check, no links to other files or addresses followed
+# while loading.
+# Links: Writer counts 0 never, 1 on request, 2 always; Calc 0 always,
+# 1 never, 2 on request.
 _OFFICE_SETTINGS = """<?xml version="1.0" encoding="UTF-8"?>
 <oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>
 <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item>
 <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
+<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableActiveContent" oor:op="fuse"><value>true</value></prop></item>
+<item oor:path="/org.openoffice.Office.Writer/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item>
+<item oor:path="/org.openoffice.Office.Calc/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>1</value></prop></item>
 <item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseLocking" oor:op="fuse"><value>false</value></prop></item>
 <item oor:path="/org.openoffice.Office.Jobs/Jobs/org.openoffice.Office.Jobs:Job['UpdateCheck']/Arguments"><prop oor:name="AutoCheckEnabled" oor:op="fuse"><value>false</value></prop></item>
 </oor:items>
 """
+
+
+# Seconds LibreOffice may take. jobs.py sets it below its own timeout.
+OFFICE_TIMEOUT = 240.0
 
 
 def office_binary() -> str | None:
@@ -174,21 +187,28 @@ def office_to_pdf(inputs: list[Path], output: Path, options: dict, max_pages: in
     binary = office_binary()
     if not binary:
         raise errors.tool_missing()
-    work = output.parent
-    profile = work / "office-profile"
-    (profile / "user").mkdir(parents=True, exist_ok=True)
-    (profile / "user" / "registrymodifications.xcu").write_text(_OFFICE_SETTINGS, encoding="utf-8")
-    outdir = work / "office-out"
-    outdir.mkdir(exist_ok=True)
-    result = subprocess.run(
-        [binary, "--headless", "--norestore", "--nolockcheck", "--nodefault", "--nologo",
-         f"-env:UserInstallation={profile.as_uri()}",
-         "--convert-to", "pdf", "--outdir", str(outdir), str(source)],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
-    produced = outdir / (source.stem + ".pdf")
-    if result.returncode != 0 or not produced.exists():
-        raise errors.conversion_failed()
-    produced.replace(output)
+    # A profile of its own for every conversion, in a directory that is
+    # deleted afterwards. jobs.py deletes the scratch directory around it as
+    # well, in case this process does not get that far.
+    scratch = Path(tempfile.mkdtemp(prefix="office-"))
+    try:
+        profile = scratch / "profile"
+        (profile / "user").mkdir(parents=True)
+        (profile / "user" / "registrymodifications.xcu").write_text(_OFFICE_SETTINGS, encoding="utf-8")
+        outdir = scratch / "out"
+        outdir.mkdir()
+        returncode = _run_office(
+            [binary, "--headless", "--norestore", "--nolockcheck", "--nodefault", "--nologo",
+             f"-env:UserInstallation={profile.as_uri()}",
+             "--convert-to", "pdf", "--outdir", str(outdir), str(source)],
+            OFFICE_TIMEOUT)
+        produced = outdir / (source.stem + ".pdf")
+        if returncode != 0 or not produced.exists():
+            raise errors.conversion_failed()
+        shutil.move(str(produced), output)
+    finally:
+        _kill_helpers()
+        shutil.rmtree(scratch, ignore_errors=True)
 
     import pymupdf
     try:
@@ -200,6 +220,45 @@ def office_to_pdf(inputs: list[Path], output: Path, options: dict, max_pages: in
     if pages < 1:
         raise errors.conversion_failed()
     return {"pages": pages}
+
+
+def _run_office(command: list[str], timeout: float) -> int:
+    """Run LibreOffice in this process group. When it takes too long, it and
+    every helper it started are killed, and the visitor learns why."""
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+    try:
+        return process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_helpers()
+        process.wait()
+        raise errors.conversion_timeout() from None
+
+
+def _kill_helpers() -> None:
+    """Kill every other process of this process group. jobs.py starts the
+    conversion as a group of its own, so these are LibreOffice and the
+    helpers it started; killing the whole group would end this process
+    before it can report the error."""
+    me, group = os.getpid(), os.getpgrp()
+    for _ in range(3):
+        found = False
+        for entry in os.scandir("/proc"):
+            if not entry.name.isdigit() or int(entry.name) == me:
+                continue
+            try:
+                with open(f"/proc/{entry.name}/stat", "rb") as fh:
+                    stat = fh.read().decode("ascii", "replace")
+                # pid (comm) state ppid pgrp ...: comm may contain spaces
+                fields = stat.rsplit(")", 1)[1].split()
+                if fields[0] != "Z" and int(fields[2]) == group:
+                    os.kill(int(entry.name), signal.SIGKILL)
+                    found = True
+            except (OSError, IndexError, ValueError):
+                continue
+        if not found:
+            return
+        time.sleep(0.05)
 
 
 def images_to_pdf(inputs: list[Path], output: Path, options: dict, max_pages: int) -> dict:
@@ -866,6 +925,17 @@ TOOLS = {
 
 # ---------------------------------------------------------------- process
 
+def isolation_works() -> bool:
+    """Whether a conversion process can cut itself off from the network."""
+    try:
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", "import os; os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET)"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
 def _isolate(cpu_seconds: int) -> bool:
     """No network for this process and its children, where the kernel lets
     an unprivileged process have a network namespace of its own. Limits on
@@ -891,7 +961,9 @@ def main(argv: list[str]) -> int:
     logging.disable(logging.CRITICAL)
     # The job comes on stdin, so that passwords never land in a file.
     spec = json.loads(sys.stdin.read())
-    _isolate(int(spec.get("cpu_seconds", 600)))
+    isolated = _isolate(int(spec.get("cpu_seconds", 600)))
+    global OFFICE_TIMEOUT
+    OFFICE_TIMEOUT = float(spec.get("office_timeout", OFFICE_TIMEOUT))
     from . import pdfdoc  # noqa: F401  (quiets MuPDF's own messages)
 
     try:
@@ -899,7 +971,7 @@ def main(argv: list[str]) -> int:
     except errors.AppError as exc:
         print(json.dumps({"error": exc.to_dict(), "status": exc.status}))
         return 3
-    print(json.dumps({"ok": True, **result}))
+    print(json.dumps({"ok": True, "isolated": isolated, **result}))
     return 0
 
 
