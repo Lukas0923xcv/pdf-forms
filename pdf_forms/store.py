@@ -10,9 +10,12 @@ who only look at the page leave nothing behind.
 
 from __future__ import annotations
 
+import os
 import re
 import secrets
 import shutil
+import signal
+import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
@@ -32,11 +35,15 @@ class Entry:
     owner: str
     name: str                     # file name as uploaded, cleaned
     dir: Path
-    state: str = "analyzing"      # analyzing, ready, error
+    kind: str = "form"            # form, job (a conversion) or pages (page editor)
+    state: str = "analyzing"      # analyzing, working, ready, error
     progress: tuple[int, int] = (0, 0)
     error: dict | None = None
     analysis: Analysis | None = None
     filled_name: str = ""
+    page_sizes: list[dict] = field(default_factory=list)   # page editor
+    result: Path | None = None    # file to download, other than filled.pdf
+    process: subprocess.Popen | None = None
     created: float = field(default_factory=time.monotonic)
     lock: threading.RLock = field(default_factory=threading.RLock)
 
@@ -85,7 +92,7 @@ class Store:
 
     # --------------------------------------------------------------- documents
 
-    def create(self, owner: str, name: str) -> Entry:
+    def create(self, owner: str, name: str, kind: str = "form") -> Entry:
         """A new document. Removes the oldest of the session beyond its limit,
         and refuses when all visitors together hold the most documents allowed
         or the disk is nearly full."""
@@ -98,7 +105,7 @@ class Store:
             if shutil.disk_usage(self.work_dir).free < self.min_free_bytes:
                 raise errors.busy()
             doc_id = secrets.token_urlsafe(18)
-            entry = Entry(id=doc_id, owner=owner, name=name, dir=self.work_dir / doc_id)
+            entry = Entry(id=doc_id, owner=owner, name=name, dir=self.work_dir / doc_id, kind=kind)
             entry.dir.mkdir()
             self._entries[doc_id] = entry
             # The first document starts the session on the server.
@@ -123,6 +130,13 @@ class Store:
 
     def _remove(self, entry: Entry) -> None:
         self._entries.pop(entry.id, None)
+        # A conversion still running for deleted files is stopped.
+        process = entry.process
+        if process is not None and process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
         shutil.rmtree(entry.dir, ignore_errors=True)
 
     # ------------------------------------------------------------------ expiry

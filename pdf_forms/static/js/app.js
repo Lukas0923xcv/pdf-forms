@@ -4,6 +4,7 @@ import { api, ApiError } from "./api.js";
 import { clear, h } from "./dom.js";
 import { renderEditor } from "./editor.js";
 import { renderForm, usable } from "./form.js";
+import { TOOLS, dropzone, showJobTool, showPagesTool, toolById } from "./tools.js";
 
 const app = document.getElementById("app");
 const stepsEl = document.getElementById("steps");
@@ -14,7 +15,11 @@ const EXPIRED = "Die Sitzung ist abgelaufen, die Dateien wurden gelöscht. Bitte
 
 const state = {
   limits: { upload_mb: 50, pages: 100, minutes: 60 },
+  tools: {},
+  // the form being filled
   doc: null,
+  // the file of another tool on the server: { id, name }
+  entry: null,
   values: {},
   result: null,
   // files of this session still on the server, e.g. after a reload
@@ -33,12 +38,60 @@ function setStep(step) {
   }
 }
 
-function chrome(visible) {
-  stepsEl.hidden = !visible;
-  sessionEl.hidden = !visible;
-  fileNameEl.textContent = visible && state.doc ? state.doc.name : "";
-  endButton.hidden = !state.doc;
+// step: the step of filling a form, null for every other page.
+function chrome(step) {
+  stepsEl.hidden = !step;
+  if (step) setStep(step);
+  const open = state.doc || state.entry;
+  sessionEl.hidden = false;
+  fileNameEl.textContent = state.doc ? state.doc.name : "";
+  endButton.hidden = !open && !state.stored;
 }
+
+// Every change of page starts a new generation. Work that started on an
+// earlier page checks it before it shows anything.
+let generation = 0;
+const alive = () => {
+  const mine = generation;
+  return () => mine === generation;
+};
+
+// Leaving a page deletes what it left on the server.
+function leave() {
+  generation += 1;
+  dropEntry();
+  if (state.doc) {
+    const doc = state.doc;
+    api.remove(doc.id).catch(() => {});
+  }
+  state.doc = null;
+  state.values = {};
+  state.result = null;
+}
+
+function dropEntry() {
+  if (state.entry) {
+    const { id } = state.entry;
+    api.remove(id).catch(() => {});
+  }
+  state.entry = null;
+}
+
+const ctx = {
+  view: (...children) => view(...children),
+  attempt: (action, onError) => attempt(action, onError),
+  limits: () => state.limits,
+  chrome: () => chrome(null),
+  alive,
+  setEntry: (entry) => {
+    state.entry = entry ? { id: entry.id, name: entry.name } : null;
+    chrome(null);
+  },
+  dropEntry: () => {
+    dropEntry();
+    chrome(null);
+  },
+};
 
 function view(...children) {
   clear(app).append(...children.filter(Boolean));
@@ -54,7 +107,9 @@ async function attempt(action, onError) {
       // A fresh token for the next upload; the old one went with the cookie.
       await api.session().catch(() => null);
       state.stored = 0;
-      showStart(EXPIRED);
+      state.doc = null;
+      state.entry = null;
+      go("", EXPIRED);
       return undefined;
     }
     const message = error instanceof ApiError ? error.message : "Es ist ein unerwarteter Fehler aufgetreten.";
@@ -64,59 +119,66 @@ async function attempt(action, onError) {
   }
 }
 
+// ------------------------------------------------------------------ home
+
+function showHome(message, notice) {
+  leave();
+  chrome(null);
+  const stored = state.stored > 0 && h("p", { class: "notice" },
+    state.stored === 1 ? "Von Ihrer Sitzung liegt noch eine Datei auf dem Server. "
+      : `Von Ihrer Sitzung liegen noch ${state.stored} Dateien auf dem Server. `,
+    h("button", { type: "button", class: "link", onclick: endSession }, "Jetzt löschen"));
+  const tiles = TOOLS.map((tool) => {
+    const ready = !tool.api || state.tools[tool.api] !== false;
+    return h("li", null, ready
+      ? h("a", { class: "tool", href: `#${tool.id}` }, h("span", { class: "tool-title" }, tool.title), h("span", null, tool.text))
+      : h("div", { class: "tool off" }, h("span", { class: "tool-title" }, tool.title), h("span", null, tool.text),
+        h("span", { class: "hint" }, "Auf diesem Server nicht eingerichtet.")));
+  });
+  view(h("section", { class: "card wide" },
+    h("h1", null, "PDF-Werkzeuge"),
+    h("p", { class: "lead" }, "Formulare ausfüllen, umwandeln, zusammenfügen und Seiten ordnen. ",
+      "Kostenlos, ohne Anmeldung. Die Dateien bleiben auf diesem Server und werden nach der Sitzung gelöscht."),
+    message && h("p", { class: "error", role: "alert" }, message),
+    notice && h("p", { class: "notice" }, notice),
+    stored,
+    h("ul", { class: "tools" }, tiles)));
+}
+
 // ------------------------------------------------------------------ start
 
 function showStart(message, notice) {
   state.doc = null;
   state.values = {};
   state.result = null;
-  chrome(true);
-  setStep("start");
+  chrome("start");
   const error = h("p", { class: "error", role: "alert" }, message || "");
-  const picker = h("input", { type: "file", id: "file", accept: "application/pdf,.pdf", class: "visually-hidden" });
-  const zone = h("div", { class: "dropzone" },
-    h("p", { class: "big" }, "PDF hierher ziehen"),
-    h("p", null, "oder"),
-    h("label", { for: "file", class: "button primary" }, "Datei auswählen"),
-    picker);
-
-  const take = (files) => {
-    error.textContent = "";
-    if (!files || !files.length) return;
-    if (files.length > 1) {
-      error.textContent = "Bitte nur eine Datei auswählen.";
-      return;
-    }
-    const file = files[0];
-    if (file.size > state.limits.upload_mb * 1024 * 1024) {
-      error.textContent = `Die Datei ist zu gross. Erlaubt sind höchstens ${state.limits.upload_mb} MB.`;
-      return;
-    }
-    upload(file);
-  };
-  picker.addEventListener("change", () => take(picker.files));
-  for (const type of ["dragenter", "dragover"]) {
-    zone.addEventListener(type, (ev) => { ev.preventDefault(); zone.classList.add("over"); });
-  }
-  zone.addEventListener("dragleave", () => zone.classList.remove("over"));
-  zone.addEventListener("drop", (ev) => {
-    ev.preventDefault();
-    zone.classList.remove("over");
-    take(ev.dataTransfer ? ev.dataTransfer.files : null);
+  const zone = dropzone({
+    accept: "application/pdf,.pdf",
+    multiple: false,
+    title: "PDF hierher ziehen",
+    onFiles: (files) => {
+      error.textContent = "";
+      if (files.length > 1) {
+        error.textContent = "Bitte nur eine Datei auswählen.";
+        return;
+      }
+      const file = files[0];
+      if (file.size > state.limits.upload_mb * 1024 * 1024) {
+        error.textContent = `Die Datei ist zu gross. Erlaubt sind höchstens ${state.limits.upload_mb} MB.`;
+        return;
+      }
+      upload(file);
+    },
   });
-
-  const stored = state.stored > 0 && h("p", { class: "notice" },
-    state.stored === 1 ? "Von Ihrer Sitzung liegt noch eine Datei auf dem Server. "
-      : `Von Ihrer Sitzung liegen noch ${state.stored} Dateien auf dem Server. `,
-    h("button", { type: "button", class: "link", onclick: endSession }, "Jetzt löschen"));
   const legal = (href, text) => h("a", { href, target: "_blank", rel: "noopener" }, text);
 
   view(h("section", { class: "card" },
-    h("h1", null, "PDF wählen"),
+    h("p", { class: "back" }, h("a", { href: "#" }, "Alle Werkzeuge")),
+    h("h1", null, "Formular ausfüllen"),
     h("p", { class: "lead" }, "Laden Sie ein PDF-Formular hoch. Die Felder werden erkannt und als Webformular angezeigt. ",
-      "Am Ende erhalten Sie das ausgefüllte PDF zurück. Die Nutzung ist kostenlos."),
+      "Am Ende erhalten Sie das ausgefüllte PDF zurück."),
     notice && h("p", { class: "notice" }, notice),
-    stored,
     zone, error,
     h("p", { class: "hint" },
       `Ein PDF, höchstens ${state.limits.upload_mb} MB und ${state.limits.pages} Seiten. `,
@@ -139,7 +201,8 @@ async function upload(file) {
   const status = h("p", { class: "status", role: "status" }, "Die Datei wird hochgeladen …");
   const bar = h("progress", { max: 1 });
   view(h("section", { class: "card" }, h("h1", null, "PDF wird untersucht"), h("p", { class: "lead" }, file.name), bar, status));
-  const fail = (message) => showStart(message);
+  const live = alive();
+  const fail = (message) => { if (live()) showStart(message); };
 
   let doc = await attempt(() => api.upload(file), fail);
   while (doc && doc.state === "analyzing") {
@@ -150,10 +213,11 @@ async function upload(file) {
       status.textContent = `Felder werden gesucht: Seite ${Math.min(done + 1, total)} von ${total}`;
     }
     await new Promise((resolve) => setTimeout(resolve, 400));
+    if (!live()) return;
     const id = doc.id;
     doc = await attempt(() => api.document(id), fail);
   }
-  if (!doc) return;
+  if (!doc || !live()) return;
   if (doc.state === "error") {
     const message = doc.error ? doc.error.message : "Das PDF konnte nicht verarbeitet werden.";
     await attempt(() => api.remove(doc.id), () => {});
@@ -170,8 +234,7 @@ async function upload(file) {
 // ----------------------------------------------------------------- review
 
 function showReview() {
-  chrome(true);
-  setStep("review");
+  chrome("review");
   const doc = state.doc;
   const root = h("div", null);
   renderEditor(root, doc, {
@@ -190,8 +253,7 @@ function showReview() {
 
 function showFill() {
   state.result = null;
-  chrome(true);
-  setStep("fill");
+  chrome("fill");
   const doc = state.doc;
   const root = h("div", null);
   if (doc.notice && !doc.fields.some(usable)) root.append(h("p", { class: "notice" }, doc.notice));
@@ -214,8 +276,7 @@ function showFill() {
 // ------------------------------------------------------------------- done
 
 function showDone() {
-  chrome(true);
-  setStep("done");
+  chrome("done");
   const { name, url } = state.result;
   const link = h("a", { class: "button primary", href: url, download: name }, "Herunterladen");
   view(h("section", { class: "card" },
@@ -230,8 +291,7 @@ function showDone() {
 }
 
 async function startOver() {
-  const doc = state.doc;
-  if (doc) await attempt(() => api.remove(doc.id), () => {});
+  leave();
   showStart();
 }
 
@@ -243,10 +303,14 @@ const PING_EVERY = 2 * 60 * 1000;
 let lastPing = Date.now();
 
 async function keepAlive() {
-  if (!state.doc || Date.now() - lastPing < PING_EVERY) return;
+  if (!(state.doc || state.entry) || Date.now() - lastPing < PING_EVERY) return;
   lastPing = Date.now();
   const session = await api.session().catch(() => null);
-  if (session && session.expired && state.doc) showStart(EXPIRED);
+  if (session && session.expired && (state.doc || state.entry)) {
+    state.doc = null;
+    state.entry = null;
+    go("", EXPIRED);
+  }
 }
 for (const type of ["input", "keydown", "pointerdown"]) {
   document.addEventListener(type, keepAlive, { capture: true, passive: true });
@@ -262,20 +326,61 @@ window.addEventListener("beforeunload", (ev) => {
 
 // Deletes every file of this session on the server.
 async function endSession() {
-  const ended = await attempt(() => api.end(), (message) => showStart(message));
+  generation += 1;
+  const ended = await attempt(() => api.end(), (message) => go("", message));
   if (!ended) return;
   state.stored = 0;
-  showStart("", "Ihre Dateien wurden auf dem Server gelöscht.");
+  state.doc = null;
+  state.entry = null;
+  go("", "", "Ihre Dateien wurden auf dem Server gelöscht.");
 }
 endButton.addEventListener("click", endSession);
 
+// ------------------------------------------------------------------ routes
+
+// The tool is in the address (#pdf-in-word), so that back and forward work
+// and a tool can be linked to.
+function route(message = "", notice = "") {
+  const id = location.hash.slice(1);
+  const tool = toolById(id);
+  if (!tool || (tool.api && state.tools[tool.api] === false)) {
+    showHome(message, notice);
+    return;
+  }
+  leave();
+  if (tool.id === "ausfuellen") showStart(message, notice);
+  else if (tool.id === "seiten") showPagesTool(ctx, message);
+  else showJobTool(ctx, tool, message);
+}
+
+// Shows a page by its address, also when the address does not change.
+function go(id, message = "", notice = "") {
+  const hash = id ? `#${id}` : "";
+  if (location.hash !== hash) history.pushState(null, "", hash || location.pathname);
+  shown = location.hash;
+  route(message, notice);
+}
+
+let shown = location.hash;
+window.addEventListener("hashchange", () => {
+  if (location.hash === shown) return;
+  // Unsaved entries in a form are lost when the page changes.
+  if (state.doc && !state.result && !window.confirm("Ihre Eingaben gehen verloren. Seite trotzdem wechseln?")) {
+    history.pushState(null, "", shown || location.pathname);
+    return;
+  }
+  shown = location.hash;
+  route();
+});
+
 (async function start() {
   const session = await attempt(() => api.session(), (message) => {
-    chrome(false);
+    chrome(null);
     view(h("section", { class: "card narrow" }, h("h1", null, "Keine Verbindung"), h("p", { class: "error" }, message)));
   });
   if (!session) return;
   state.limits = session.limits;
+  state.tools = session.tools || {};
   state.stored = session.documents || 0;
-  showStart();
+  route();
 })();

@@ -2,6 +2,8 @@
 
 Eine Webanwendung zum Ausfüllen von PDF-Formularen. Man lädt ein PDF hoch, die Anwendung zeigt dessen Felder als Webformular und gibt das ausgefüllte PDF zurück. Das Original bleibt erhalten: gleiche Seiten, gleiches Seitenformat, gleiche Schriften und Vektorgrafik. Keine Seite wird in ein Bild umgewandelt.
 
+Dazu kommen weitere Werkzeuge: PDF in Word, Word in PDF, PDFs zusammenfügen, Seiten bearbeiten, Bilder in PDF und PDF in Bilder. Die Seite heisst für Besucher «PDF-Werkzeuge».
+
 Die Anwendung läuft auf dem eigenen Server und ist ohne Anmeldung für alle nutzbar. Sie braucht keinen Cloud-Dienst und keine KI-Schnittstelle, es entstehen keine laufenden Kosten. Impressum, Datenschutzerklärung, Nutzungsbedingungen und eine Seite mit Quellcode und Lizenzen gehören dazu.
 
 Lizenz: GNU Affero General Public License, Version 3 oder neuer (`LICENSE`). Die Anwendung verwendet PyMuPDF, das unter derselben Lizenz steht.
@@ -25,9 +27,26 @@ Die Art wird pro Seite bestimmt.
 
 Oben rechts löscht «Dateien löschen» alle Dateien der eigenen Sitzung auf dem Server. Auf der Startseite stehen zwei Beispiel-PDFs zum Ausprobieren, eines mit und eines ohne Formularfelder. Sie entstehen mit `python scripts/make_samples.py`.
 
+## Weitere Werkzeuge
+
+Die Startseite zeigt alle Werkzeuge. Jedes hat eine eigene Adresse (zum Beispiel `/#pdf-in-word`), die sich verlinken lässt.
+
+| Werkzeug | Was passiert | Ergebnis |
+|---|---|---|
+| PDF in Word | pdf2docx baut Text, Tabellen und Bilder als Word-Dokument nach. Das Layout kann abweichen, gescannte Seiten bleiben Bilder. | `<Name>.docx` |
+| Word in PDF | LibreOffice wandelt .docx, .doc, .odt und .rtf um. Makros laufen nicht. | `<Name>.pdf` |
+| PDFs zusammenfügen | 2 bis 20 PDFs in wählbarer Reihenfolge. Die Seiten werden unverändert übernommen. | `<Name>_zusammengefuegt.pdf` |
+| Seiten bearbeiten | Vorschau aller Seiten, Seiten löschen, drehen und verschieben. Inhalt und Formularfelder bleiben, wie sie sind. | `<Name>_bearbeitet.pdf` |
+| Bilder in PDF | Bis 50 JPG- oder PNG-Bilder, ein Bild pro Seite, eingepasst in A4 oder in Bildgrösse. JPG-Daten werden nicht neu komprimiert. | `<Name>.pdf` |
+| PDF in Bilder | Jede Seite als PNG mit 150 dpi (längste Seite höchstens 4000 Pixel). | `<Name>_seiten.zip` |
+
+PDFs, deren Berechtigungen das Kopieren von Inhalten verbieten, nimmt «PDF in Word» und «PDF in Bilder» nicht an. PDFs, die das Zusammenstellen von Seiten verbieten, nehmen «PDFs zusammenfügen» und «Seiten bearbeiten» nicht an.
+
+Jede Umwandlung läuft in einem eigenen Prozess mit Zeitlimit (5 Minuten), Grenzen für Rechenzeit und Dateigrösse und, wo der Kernel es dem Dienst erlaubt, ohne Netzwerk. Ein präpariertes Dokument kann so weder den Dienst lahmlegen noch Daten von anderswo nachladen. Höchstens zwei Umwandlungen laufen gleichzeitig, weitere warten.
+
 ## Installation auf Debian 13 (LXC)
 
-Voraussetzungen: Debian 13 mit systemd, Root-Zugang und während der Installation Zugriff auf die Debian-Paketquellen und auf PyPI. Die Installation belegt rund 350 MB, der Dienst braucht im Leerlauf etwa 50 MB Arbeitsspeicher.
+Voraussetzungen: Debian 13 mit systemd, Root-Zugang und während der Installation Zugriff auf die Debian-Paketquellen und auf PyPI. Die Installation belegt rund 800 MB, davon etwa 400 MB für LibreOffice und seine Schriften. Der Dienst braucht im Leerlauf etwa 55 MB Arbeitsspeicher, eine Umwandlung mit LibreOffice oder pdf2docx kurzzeitig 200 bis 500 MB. Für den Container sind 1 GB Arbeitsspeicher sinnvoll.
 
 Als root im Container:
 
@@ -45,7 +64,7 @@ cd pdf-forms && bash deploy/install.sh
 
 Das Skript fragt nach Name und E-Mail des Betreibers, freiwillig nach seiner Postadresse und nach einer Domain für HTTPS. Die Angaben zum Betreiber erscheinen öffentlich in Impressum, Datenschutzerklärung und Nutzungsbedingungen. Die Domain kann leer bleiben. Danach macht es Folgendes:
 
-1. Es installiert `python3`, `python3-venv` und `ca-certificates`, mit Domain zusätzlich `caddy`.
+1. Es installiert `python3`, `python3-venv` und `ca-certificates`, für «Word in PDF» `libreoffice-writer-nogui` mit den Schriften `fonts-liberation`, `fonts-crosextra-carlito`, `fonts-crosextra-caladea` und `fonts-dejavu-core`, mit Domain zusätzlich `caddy`. Lässt sich LibreOffice nicht installieren, läuft die Installation weiter, und die Startseite zeigt «Word in PDF» als nicht eingerichtet.
 2. Es legt den Systembenutzer `pdf-forms` an. Der Dienst läuft unter diesem Benutzer und hat keine Root-Rechte.
 3. Es kopiert das Programm samt Lizenz, README, Installer und Tests nach `/opt/pdf-forms/app` und installiert die Python-Pakete nach `/opt/pdf-forms/venv`. Aus diesem Ordner baut die Seite den Quellcode, den sie zum Herunterladen anbietet.
 4. Es schreibt `/etc/pdf-forms/config.json` (lesbar nur für root und den Dienst) und legt den Arbeitsordner `/var/lib/pdf-forms` an.
@@ -174,16 +193,18 @@ Die Datei `/etc/pdf-forms/config.json` enthält den Schlüssel für die Sitzungs
 - Skripte im PDF laufen nicht. Felder, die ein Formular aus anderen Feldern berechnet, aktualisieren sich erst in einem PDF-Programm.
 - Reine XFA-Formulare (ohne AcroForm-Felder) werden abgelehnt.
 - PDFs, die sich nur mit Passwort öffnen lassen oder deren Berechtigungen das Ausfüllen verbieten, werden abgelehnt. Bei allen anderen verschlüsselten PDFs bleibt die Verschlüsselung erhalten.
-- Höchstens 50 MB und 100 Seiten pro PDF, höchstens 5 PDFs gleichzeitig pro Sitzung.
-- Pro IP-Adresse höchstens 60 Uploads und erstellte PDFs pro Stunde (`limit_per_hour`). Ein Upload, der kein PDF ist, zählt mit, ein Ausfüllversuch mit Fehlern im Formular nicht. Alle Besucher zusammen haben höchstens 30 PDFs gleichzeitig auf dem Server (`max_documents`). Ist das erreicht oder sind auf der Platte weniger als 512 MB frei, lehnt die Seite neue Uploads ab, bis Platz frei wird.
+- Höchstens 50 MB pro Vorgang (bei mehreren Dateien zusammen) und 100 Seiten, höchstens 5 Vorgänge gleichzeitig pro Sitzung. Ein sechster löscht den ältesten.
+- Pro IP-Adresse höchstens 60 Uploads und erzeugte Dateien pro Stunde (`limit_per_hour`). Ein Upload, der kein PDF ist, zählt mit, ein Ausfüllversuch mit Fehlern im Formular nicht. Alle Besucher zusammen haben höchstens 30 Vorgänge gleichzeitig auf dem Server (`max_documents`). Ist das erreicht oder sind auf der Platte weniger als 512 MB frei, lehnt die Seite neue Uploads ab, bis Platz frei wird.
+- «Word in PDF» ersetzt fehlende Schriften durch ähnliche. Dokumente mit Arial, Times New Roman, Calibri oder Cambria behalten dank der mitinstallierten Ersatzschriften ihre Zeilenumbrüche, bei anderen Schriften können Umbrüche wandern.
+- «PDF in Word» erkennt keinen Text in gescannten Seiten und baut komplexe Layouts nur näherungsweise nach.
 - Die Oberfläche ist für Bildschirme ab 1280 Pixel Breite gebaut.
 - Geprüft ist die Ausgabe mit MuPDF (Darstellung und erneutes Einlesen der Werte). Mit Adobe Acrobat wurde nicht getestet.
 
 ## Datenschutz
 
-Hochgeladene und erzeugte PDFs liegen nur im Arbeitsordner `/var/lib/pdf-forms`, den ausser root nur der Dienst lesen kann. Sie werden gelöscht
+Hochgeladene und erzeugte Dateien liegen nur im Arbeitsordner `/var/lib/pdf-forms`, den ausser root nur der Dienst lesen kann. Sie werden gelöscht
 
-- mit «Dateien löschen», für das jeweilige PDF auch mit «Neues PDF»,
+- mit «Dateien löschen», für die jeweilige Datei auch mit «Neues PDF», «Weitere Datei» und beim Wechsel zu einem anderen Werkzeug,
 - nach 60 Minuten ohne Aktivität,
 - beim Starten und beim Stoppen des Dienstes.
 
@@ -243,8 +264,10 @@ pytest
 
 Die Test-PDFs in `tests/fixtures` erzeugt `python tests/fixtures/make_fixtures.py`.
 
-Bei jedem Push auf `main` und bei jedem Pull Request laufen in GitHub Actions (`.github/workflows/tests.yml`) pytest unter Python 3.12 und 3.13 und shellcheck für `deploy/install.sh`. Der Installer selbst wird dort nicht ausgeführt.
+Die Tests für «Word in PDF» brauchen LibreOffice (`soffice` im Pfad) und werden sonst übersprungen.
+
+Bei jedem Push auf `main` und bei jedem Pull Request laufen in GitHub Actions (`.github/workflows/tests.yml`) pytest unter Python 3.12 und 3.13, mit LibreOffice, und shellcheck für `deploy/install.sh`. Der Installer selbst wird dort nicht ausgeführt.
 
 ## Lizenzen der Abhängigkeiten
 
-PyMuPDF steht unter der AGPL 3.0 (alternativ gibt es eine kommerzielle Lizenz von Artifex). Wer die Anwendung anderen über das Netz anbietet, muss diesen Nutzern den Quelltext samt eigenen Änderungen zugänglich machen. Flask (BSD), waitress (ZPL), NumPy (BSD) und OpenCV (Apache 2.0) stellen keine solche Bedingung. Dieses Repository hat keine eigene Lizenzdatei.
+PyMuPDF steht unter der AGPL 3.0 (alternativ gibt es eine kommerzielle Lizenz von Artifex). Wer die Anwendung anderen über das Netz anbietet, muss diesen Nutzern den Quelltext samt eigenen Änderungen zugänglich machen. Deshalb steht auch dieses Repository unter der AGPL. Flask (BSD), waitress (ZPL), NumPy (BSD), OpenCV (Apache 2.0), pdf2docx (MIT), python-docx (MIT), fontTools (MIT) und lxml (BSD) stellen keine solche Bedingung. LibreOffice (MPL 2.0) kommt als Debian-Paket und läuft als eigenes Programm. Die vollständige Liste mit Versionen zeigt `/lizenzen`.

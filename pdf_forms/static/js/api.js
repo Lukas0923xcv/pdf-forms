@@ -56,4 +56,16 @@ export const api = {
   saveFields: (id, fields) => request("PUT", `/api/documents/${id}/fields`, { json: { fields } }),
   fill: (id, values, flatten) => request("POST", `/api/documents/${id}/fill`, { json: { values, flatten } }),
   pageUrl: (id, number) => `/api/documents/${id}/pages/${number}`,
+  job: (tool, files, options = {}) => {
+    const form = new FormData();
+    for (const file of files) form.append("file", file, file.name);
+    for (const [key, value] of Object.entries(options)) form.append(key, value);
+    return request("POST", `/api/jobs/${tool}`, { form });
+  },
+  pagesUpload: (file) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return request("POST", "/api/pages", { form });
+  },
+  arrange: (id, pages) => request("POST", `/api/documents/${id}/arrange`, { json: { pages } }),
 };

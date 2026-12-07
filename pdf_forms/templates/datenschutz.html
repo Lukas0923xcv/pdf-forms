@@ -9,21 +9,21 @@
 <p>Anfragen zum Datenschutz richten Sie an diese E-Mail-Adresse.</p>
 
 <h2>Was diese Seite bearbeitet</h2>
-<p>Die Seite füllt PDF-Formulare aus. Dafür bearbeitet sie die PDFs, die Sie hochladen, und die Angaben, die Sie ins Formular eintragen. Beides kann Personendaten enthalten, je nach Formular auch besonders schützenswerte, zum Beispiel Angaben zur Gesundheit. Laden Sie nur Dokumente hoch, die Sie bearbeiten dürfen.</p>
+<p>Die Seite füllt PDF-Formulare aus, wandelt Dateien um (PDF in Word, Word in PDF, Bilder in PDF, PDF in Bilder), fügt PDFs zusammen und ordnet ihre Seiten. Dafür bearbeitet sie die Dateien, die Sie hochladen, und die Angaben, die Sie ins Formular eintragen. Beides kann Personendaten enthalten, je nach Dokument auch besonders schützenswerte, zum Beispiel Angaben zur Gesundheit. Laden Sie nur Dokumente hoch, die Sie bearbeiten dürfen.</p>
 
-<h2>Hochgeladene PDFs und Ihre Eingaben</h2>
-<p>Das hochgeladene PDF wird auf dem Server dieser Seite gespeichert, nach Formularfeldern durchsucht und für die Vorschau in Bilder umgerechnet.</p>
+<h2>Hochgeladene Dateien und Ihre Eingaben</h2>
+<p>Hochgeladene Dateien werden auf dem Server dieser Seite gespeichert und nur dort verarbeitet. Ein PDF zum Ausfüllen wird nach Formularfeldern durchsucht und für die Vorschau in Bilder umgerechnet. Bei den anderen Werkzeugen entsteht daraus die gewünschte Datei. Die Umwandlung erledigt freie Software auf diesem Server (siehe <a href="/lizenzen">Quellcode und Lizenzen</a>). Dienste Dritter sind daran nicht beteiligt.</p>
 <p>Was Sie ins Formular eintragen, bleibt in Ihrem Browser, bis Sie «PDF erstellen» wählen. Dann gehen die Angaben an den Server, der damit das ausgefüllte PDF erzeugt. Separat gespeichert werden sie nicht. Sie stehen nur im erzeugten PDF.</p>
-<p>Gelöscht werden das hochgeladene PDF, die Vorschaubilder und das ausgefüllte PDF</p>
+<p>Gelöscht werden die hochgeladenen Dateien, die Vorschaubilder und die erzeugten Dateien</p>
 <ul>
-  <li>sofort, wenn Sie «Dateien löschen» wählen, und für das jeweilige PDF bei «Neues PDF»,</li>
+  <li>sofort, wenn Sie «Dateien löschen» wählen, und für die jeweilige Datei bei «Neues PDF», «Weitere Datei» oder wenn Sie zu einem anderen Werkzeug wechseln,</li>
   <li>spätestens {{ minutes }} Minuten nach Ihrer letzten Aktivität auf der Seite,</li>
   <li>bei jedem Neustart des Dienstes.</li>
 </ul>
 <p>Die Dateien werden nicht ausgewertet, nicht weiterverwendet und {% if cloudflare %}ausser an Cloudflare (siehe unten) {% endif %}an niemanden weitergegeben.</p>
 
 <h2>IP-Adresse und Protokolle</h2>
-<p>Bei jedem Aufruf übermittelt Ihr Browser technische Angaben, darunter Ihre IP-Adresse. Die Anwendung verwendet die IP-Adresse nur, um die Uploads und erstellten PDFs pro Adresse zu zählen (höchstens {{ limit_per_hour }} pro Stunde). Das schützt den Dienst vor Missbrauch. Die Zählung liegt nur im Arbeitsspeicher und ist nach einer Stunde vergessen. In ihr Protokoll schreibt die Anwendung weder IP-Adressen noch Dateinamen noch Formularinhalte.</p>
+<p>Bei jedem Aufruf übermittelt Ihr Browser technische Angaben, darunter Ihre IP-Adresse. Die Anwendung verwendet die IP-Adresse nur, um die Uploads und erzeugten Dateien pro Adresse zu zählen (höchstens {{ limit_per_hour }} pro Stunde). Das schützt den Dienst vor Missbrauch. Die Zählung liegt nur im Arbeitsspeicher und ist nach einer Stunde vergessen. In ihr Protokoll schreibt die Anwendung weder IP-Adressen noch Dateinamen noch Formularinhalte.</p>
 <p>Vor der Anwendung steht ein Webserver, der die verschlüsselte Verbindung herstellt (Reverse Proxy). Er protokolliert Aufrufe mit IP-Adresse, Zeitpunkt, aufgerufener Adresse und Browserkennung. Diese Protokolle dienen dem Betrieb und der Sicherheit und werden gelöscht, sobald sie dafür nicht mehr gebraucht werden.</p>
 
 <h2>Cookies</h2>

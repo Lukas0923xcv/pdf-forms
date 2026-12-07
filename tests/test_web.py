@@ -104,7 +104,7 @@ def test_page_and_health_are_public(app):
     client = app.test_client()
     page = client.get("/")
     html = page.get_data(as_text=True)
-    assert page.status_code == 200 and "PDF-Formulare ausfüllen" in html
+    assert page.status_code == 200 and "PDF-Werkzeuge" in html
     for link in ("/impressum", "/datenschutz", "/nutzungsbedingungen", "/lizenzen"):
         assert f'href="{link}" target="_blank" rel="noopener"' in html
     assert client.get("/healthz").get_json() == {"status": "ok"}

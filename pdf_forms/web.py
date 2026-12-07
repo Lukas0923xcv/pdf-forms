@@ -1,5 +1,5 @@
-"""The web application: upload, field list, filling, download, and the
-pages on the operator, privacy, terms and licences.
+"""The web application: filling forms, the other PDF tools, download, and
+the pages on the operator, privacy, terms and licences.
 
 The browser talks to a small JSON API under /api. Nothing here makes a
 network request of its own; every file stays in the work directory until it
@@ -13,11 +13,13 @@ import io
 import logging
 import re
 import secrets
+import subprocess
 import tarfile
 import threading
 import time
 import unicodedata
 from collections import deque
+from dataclasses import dataclass
 from datetime import timedelta
 from importlib import metadata
 from pathlib import Path
@@ -26,7 +28,7 @@ import pymupdf
 from flask import Flask, Response, jsonify, render_template, request, send_file, session
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
-from . import __version__, analyze, errors, fill, pdfdoc
+from . import __version__, analyze, convert, errors, fill, jobs, pdfdoc
 from .config import Config
 from .model import merge_client_fields
 from .store import Entry, Store
@@ -35,6 +37,7 @@ log = logging.getLogger("pdf_forms")
 
 PREVIEW_DPI = 120
 PREVIEW_MAX_PIXELS = 2600          # longest side of a preview image
+THUMB_MAX_PIXELS = 360             # longest side of a page in the page editor
 PACKAGE = Path(__file__).resolve().parent
 ROOT = PACKAGE.parent
 STATIC = PACKAGE / "static"
@@ -58,7 +61,34 @@ COMPONENTS = (
     ("Waitress", "waitress", "ZPL-2.1", "https://github.com/Pylons/waitress"),
     ("NumPy", "numpy", "BSD-3-Clause und weitere", "https://github.com/numpy/numpy"),
     ("OpenCV (opencv-python-headless)", "opencv-python-headless", "Apache-2.0", "https://github.com/opencv/opencv-python"),
+    ("pdf2docx", "pdf2docx", "MIT", "https://github.com/ArtifexSoftware/pdf2docx"),
+    ("python-docx", "python-docx", "MIT", "https://github.com/python-openxml/python-docx"),
+    ("fontTools", "fonttools", "MIT", "https://github.com/fonttools/fonttools"),
+    ("lxml", "lxml", "BSD-3-Clause", "https://github.com/lxml/lxml"),
+    ("Python Fire", "fire", "Apache-2.0", "https://github.com/google/python-fire"),
+    ("termcolor", "termcolor", "MIT", "https://github.com/termcolor/termcolor"),
+    ("typing_extensions", "typing_extensions", "PSF-2.0", "https://github.com/python/typing_extensions"),
 )
+
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+MIMETYPES = {".pdf": "application/pdf", ".docx": DOCX, ".zip": "application/zip"}
+
+
+@dataclass(frozen=True)
+class Tool:
+    accept: tuple[str, ...]        # file extensions; for PDFs the content decides
+    result: str                    # appended to the name of the first file
+    max_files: int = 1
+    min_files: int = 1
+
+
+TOOLS = {
+    "pdf-to-word": Tool((".pdf",), ".docx"),
+    "word-to-pdf": Tool(tuple(convert.OFFICE_TYPES), ".pdf"),
+    "images-to-pdf": Tool(convert.IMAGE_TYPES, ".pdf", max_files=50),
+    "merge": Tool((".pdf",), "_zusammengefuegt.pdf", max_files=20, min_files=2),
+    "pdf-to-images": Tool((".pdf",), "_seiten.zip"),
+}
 
 _SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
@@ -130,29 +160,63 @@ def source_archive() -> bytes:
         return _source_cache[0]
 
 
+def _office_version() -> str:
+    for package in ("libreoffice-core-nogui", "libreoffice-core"):
+        try:
+            result = subprocess.run(["dpkg-query", "-W", "-f=${Version}", package], capture_output=True,
+                                    text=True, timeout=10, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+    return ""
+
+
 def components() -> list[dict]:
     result = []
     for name, dist, licence, url in COMPONENTS:
         try:
             version = metadata.version(dist)
         except metadata.PackageNotFoundError:
-            version = ""
+            continue
         result.append({"name": name, "version": version, "licence": licence, "url": url})
+    if convert.office_binary():
+        result.append({"name": "LibreOffice (Systempaket)", "version": _office_version(),
+                       "licence": "MPL-2.0", "url": "https://www.libreoffice.org/about-us/source-code/"})
     return result
 
 
-def clean_filename(name: str) -> str:
+_KNOWN_SUFFIXES = (".pdf", *convert.OFFICE_TYPES, *convert.IMAGE_TYPES)
+
+
+def clean_filename(name: str, fallback: str = "formular") -> str:
     """The name of the uploaded file without directory, extension and
     characters that are not safe in a download name."""
     name = unicodedata.normalize("NFC", name or "").replace("\\", "/").rsplit("/", 1)[-1]
     name = "".join(ch for ch in name if unicodedata.category(ch)[0] != "C")
     name = re.sub(r'[<>:"|?*]', "_", name).strip()
-    if name.lower().endswith(".pdf"):
-        name = name[:-4]
-    return name.strip(" .")[:120] or "formular"
+    for suffix in _KNOWN_SUFFIXES:
+        if name.lower().endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+    return name.strip(" .")[:120] or fallback
+
+
+def suffix_of(name: str) -> str:
+    name = (name or "").lower()
+    return name[name.rfind("."):] if "." in name else ""
 
 
 def describe(entry: Entry) -> dict:
+    if entry.kind != "form":
+        data = {"id": entry.id, "kind": entry.kind, "name": entry.name, "state": entry.state}
+        if entry.state == "error":
+            data["error"] = entry.error
+        elif entry.state == "ready" and entry.kind == "job":
+            data["result"] = {"name": entry.filled_name, "url": f"/api/documents/{entry.id}/download"}
+        elif entry.state == "ready" and entry.kind == "pages":
+            data["pages"] = entry.page_sizes
+        return data
     done, total = entry.progress
     data: dict = {
         "id": entry.id,
@@ -196,6 +260,11 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
     store = Store(config.work_dir, config.session_minutes * 60, max_documents=config.max_documents)
     limiter = RateLimiter(config.limit_per_hour)
     analysis_slots = threading.BoundedSemaphore(2)
+    job_slots = threading.BoundedSemaphore(2)
+    available = {
+        "pdf-to-word": convert.pdf_to_word_available(),
+        "word-to-pdf": convert.office_binary() is not None,
+    }
     stop = threading.Event()
     app.extensions["pdf_forms"] = {"store": store, "limiter": limiter, "stop": stop, "config": config}
 
@@ -243,13 +312,47 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
             raise errors.invalid_request()
         return data
 
-    def entry_for(doc_id: str, *, ready: bool = True) -> Entry:
+    def entry_for(doc_id: str, *, ready: bool = True, kind: str | None = "form") -> Entry:
         entry = store.get(sid(), doc_id)
-        if ready and entry.state == "analyzing":
+        if kind and entry.kind != kind:
+            raise errors.not_found()
+        if ready and entry.state in ("analyzing", "working"):
             raise errors.not_ready()
         if ready and entry.state != "ready":
             raise errors.not_found()
         return entry
+
+    def new_entry(filename: str, kind: str, fallback: str) -> Entry:
+        """A new document for the current session, which starts with it if
+        it does not exist yet. Counts towards the limit per address."""
+        owner = sid() if store.touch(sid()) else secrets.token_urlsafe(24)
+        entry = store.create(owner, clean_filename(filename, fallback), kind=kind)
+        session["sid"] = owner
+        session.permanent = True
+        limiter.add(client())
+        return entry
+
+    def convert_now(entry: Entry, tool: str, inputs: list[Path], options: dict | None = None) -> None:
+        with job_slots:
+            if not entry.dir.exists():
+                return      # deleted while waiting
+            jobs.run(entry.dir, tool, inputs, entry.result, options=options, max_pages=config.max_pages,
+                     started=lambda process: setattr(entry, "process", process))
+
+    def run_job(entry: Entry, tool: str, inputs: list[Path], options: dict) -> None:
+        try:
+            convert_now(entry, tool, inputs, options)
+            entry.state = "ready" if entry.result and entry.result.exists() else "error"
+            if entry.state == "error":
+                entry.error = errors.conversion_failed().to_dict()
+        except errors.AppError as exc:
+            entry.error = exc.to_dict()
+            entry.state = "error"
+        except Exception:
+            if entry.dir.exists():
+                log.exception("Umwandlung fehlgeschlagen")
+            entry.error = errors.conversion_failed().to_dict()
+            entry.state = "error"
 
     def run_analysis(entry: Entry) -> None:
         with analysis_slots:
@@ -386,6 +489,7 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
             "expired": expired,
             "documents": store.count(session.get("sid")),
             "limits": {"upload_mb": config.max_upload_mb, "pages": config.max_pages, "minutes": config.session_minutes},
+            "tools": available,
         })
 
     @app.post("/api/session/end")
@@ -399,11 +503,7 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
         file = request.files.get("file")
         if file is None or not file.filename:
             raise errors.no_file()
-        owner = sid() if store.touch(sid()) else secrets.token_urlsafe(24)
-        entry = store.create(owner, clean_filename(file.filename))
-        session["sid"] = owner
-        session.permanent = True
-        limiter.add(client())
+        entry = new_entry(file.filename, "form", "formular")
         try:
             file.save(entry.original)
             with pdfdoc.PDF_LOCK:
@@ -416,21 +516,106 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
         threading.Thread(target=run_analysis, args=(entry,), name="analysis", daemon=True).start()
         return jsonify(describe(entry)), 201
 
+    @app.post("/api/jobs/<tool>")
+    def start_job(tool: str):
+        spec = TOOLS.get(tool)
+        if spec is None:
+            raise errors.not_found()
+        if available.get(tool) is False:
+            raise errors.tool_missing()
+        check_limit()
+        files = [f for f in request.files.getlist("file") if f and f.filename]
+        if not files:
+            raise errors.no_file()
+        if len(files) > spec.max_files:
+            raise errors.too_many_files(spec.max_files)
+        if len(files) < spec.min_files:
+            raise errors.invalid_request("Bitte mindestens zwei PDFs auswählen.")
+        suffixes = []
+        for file in files:
+            suffix = suffix_of(file.filename)
+            if spec.accept == (".pdf",):
+                suffix = ".pdf"     # the content is checked, not the name
+            elif suffix not in spec.accept:
+                raise errors.not_office() if tool == "word-to-pdf" else errors.not_image()
+            suffixes.append(suffix)
+        options = {}
+        if tool == "images-to-pdf":
+            options["page"] = "image" if request.form.get("page") == "image" else "a4"
+        entry = new_entry(files[0].filename, "job", "dokument")
+        entry.state = "working"
+        try:
+            inputs = []
+            for number, (file, suffix) in enumerate(zip(files, suffixes), start=1):
+                path = entry.dir / f"eingabe-{number:02d}{suffix}"
+                file.save(path)
+                inputs.append(path)
+        except BaseException:
+            store.remove(entry)
+            raise
+        entry.result = entry.dir / ("ergebnis" + suffix_of(spec.result))
+        entry.filled_name = entry.name + spec.result
+        threading.Thread(target=run_job, args=(entry, tool, inputs, options), name="job", daemon=True).start()
+        return jsonify(describe(entry)), 201
+
+    @app.post("/api/pages")
+    def upload_for_pages():
+        check_limit()
+        file = request.files.get("file")
+        if file is None or not file.filename:
+            raise errors.no_file()
+        entry = new_entry(file.filename, "pages", "dokument")
+        try:
+            file.save(entry.original)
+            with pdfdoc.PDF_LOCK:
+                doc = pdfdoc.open_checked(entry.original, config.max_pages)
+                try:
+                    if not doc.permissions & pymupdf.PDF_PERM_ASSEMBLE:
+                        raise errors.assemble_not_allowed()
+                    entry.page_sizes = [{"width": round(p.rect.width, 2), "height": round(p.rect.height, 2)}
+                                        for p in doc]
+                finally:
+                    doc.close()
+        except BaseException:
+            store.remove(entry)
+            raise
+        entry.state = "ready"
+        return jsonify(describe(entry)), 201
+
+    @app.post("/api/documents/<doc_id>/arrange")
+    def arrange_pages(doc_id: str):
+        entry = entry_for(doc_id, kind="pages")
+        check_limit()
+        pages = payload().get("pages")
+        if not isinstance(pages, list) or not all(isinstance(p, dict) for p in pages):
+            raise errors.invalid_request()
+        with entry.lock:
+            entry.result = entry.dir / "ergebnis.pdf"
+            entry.filled_name = ""
+            convert_now(entry, "arrange", [entry.original], {"pages": pages})
+            limiter.add(client())
+            entry.filled_name = f"{entry.name}_bearbeitet.pdf"
+            return jsonify({"name": entry.filled_name, "url": f"/api/documents/{entry.id}/download"})
+
     @app.get("/api/documents/<doc_id>")
     def document(doc_id: str):
-        return jsonify(describe(entry_for(doc_id, ready=False)))
+        return jsonify(describe(entry_for(doc_id, ready=False, kind=None)))
 
     @app.delete("/api/documents/<doc_id>")
     def delete_document(doc_id: str):
-        store.remove(entry_for(doc_id, ready=False))
+        store.remove(entry_for(doc_id, ready=False, kind=None))
         return jsonify({"deleted": True})
 
     @app.get("/api/documents/<doc_id>/pages/<int:number>")
     def page_image(doc_id: str, number: int):
-        entry = entry_for(doc_id)
-        if not 0 <= number < len(entry.analysis.pages):
+        entry = entry_for(doc_id, kind=None)
+        if entry.kind == "job":
             raise errors.not_found()
-        cached = entry.dir / f"page-{number}.png"
+        count = len(entry.analysis.pages) if entry.kind == "form" else len(entry.page_sizes)
+        if not 0 <= number < count:
+            raise errors.not_found()
+        small = entry.kind == "pages"
+        cached = entry.dir / f"page-{number}{'-klein' if small else ''}.png"
         with entry.lock:
             if not cached.exists():
                 with pdfdoc.PDF_LOCK:
@@ -438,7 +623,10 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
                     try:
                         page = doc[number]
                         longest = max(page.rect.width, page.rect.height, 1.0)
-                        scale = min(PREVIEW_DPI / 72, PREVIEW_MAX_PIXELS / longest)
+                        if small:
+                            scale = min(PREVIEW_DPI / 72, THUMB_MAX_PIXELS / longest)
+                        else:
+                            scale = min(PREVIEW_DPI / 72, PREVIEW_MAX_PIXELS / longest)
                         cached.write_bytes(pdfdoc.render_png(page, scale))
                         page = None
                     finally:
@@ -478,10 +666,11 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
 
     @app.get("/api/documents/<doc_id>/download")
     def download(doc_id: str):
-        entry = entry_for(doc_id)
-        if not entry.filled_name or not entry.filled.exists():
+        entry = entry_for(doc_id, kind=None)
+        path = entry.result or entry.filled
+        if not entry.filled_name or not path.exists():
             raise errors.not_found()
-        return send_file(entry.filled, mimetype="application/pdf", as_attachment=True,
+        return send_file(path, mimetype=MIMETYPES.get(path.suffix, "application/octet-stream"), as_attachment=True,
                          download_name=entry.filled_name, max_age=0)
 
     return app

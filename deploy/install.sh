@@ -208,6 +208,13 @@ export DEBIAN_FRONTEND=noninteractive
 quiet apt-get update || die "Die Paketlisten konnten nicht geladen werden."
 quiet apt-get install -y --no-install-recommends python3 python3-venv ca-certificates ||
     die "Die Pakete konnten nicht installiert werden."
+# Word in PDF: LibreOffice ohne grafische Oberfläche, dazu Schriften mit den
+# Massen von Arial, Times New Roman, Calibri und Cambria. Rund 400 MB.
+say "LibreOffice für «Word in PDF» wird installiert, das dauert beim ersten Mal einige Minuten."
+if ! quiet apt-get install -y --no-install-recommends libreoffice-writer-nogui fonts-liberation \
+    fonts-crosextra-carlito fonts-crosextra-caladea fonts-dejavu-core; then
+    say "Hinweis: LibreOffice liess sich nicht installieren. Alles andere funktioniert, nur «Word in PDF» fehlt."
+fi
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)' ||
     die "Python 3.12 oder neuer wird gebraucht, gefunden wurde $(python3 --version 2>&1)."
 

@@ -201,7 +201,7 @@ input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; m
 
 .legal { max-width: 1360px; margin: 0 auto; padding: 0 2rem 2rem; }
 .legal nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; border-top: 1px solid var(--line); padding-top: 1rem; font-size: 0.875rem; }
-.legal a, .hint a, .notice a { color: var(--accent); }
+.legal a, .hint a, .notice a, .back a { color: var(--accent); }
 .legal-page { max-width: 46rem; }
 .legal-page h2 { margin-top: 1.75rem; color: var(--text); }
 .legal-page a { color: var(--accent); overflow-wrap: anywhere; }
@@ -223,3 +223,46 @@ input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; m
 @media (prefers-reduced-motion: reduce) {
   .marker { transition: none; }
 }
+
+/* ----------------------------------------------------------------- tools */
+
+.card.wide { max-width: 1100px; }
+.back { margin-bottom: 0.5rem; font-size: 0.9rem; }
+.tools {
+  list-style: none; margin: 1.5rem 0 0; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem;
+}
+.tool {
+  display: flex; flex-direction: column; gap: 0.35rem; height: 100%;
+  padding: 1.1rem 1.2rem; border: 1px solid var(--line); border-radius: var(--radius);
+  color: var(--muted); text-decoration: none; background: #fbfbfa;
+}
+a.tool:hover { border-color: var(--accent); background: var(--accent-soft); }
+.tool-title { color: var(--text); font-weight: 650; font-size: 1.05rem; }
+a.tool:hover .tool-title { color: var(--accent-dark); }
+.tool.off { opacity: 0.65; }
+.buttons + .hint { margin-top: 1rem; }
+
+.file-list { list-style: decimal; margin: 1rem 0; padding-left: 1.5rem; }
+.file-list li { padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
+.file-list li > * { vertical-align: middle; }
+.file-list .file-name { overflow-wrap: anywhere; margin-right: 0.75rem; }
+.file-actions { display: inline-flex; gap: 0.35rem; margin-left: 0.75rem; }
+button.small { padding: 0.25rem 0.6rem; font-size: 0.875rem; }
+
+.pages-grid {
+  list-style: none; margin: 1.25rem 0; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr)); gap: 1rem;
+}
+.page-tile { border: 1px solid var(--line); border-radius: var(--radius); padding: 0.6rem; background: #fbfbfa; }
+.page-tile .thumb { height: 11rem; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.page-tile img {
+  max-width: 10rem; max-height: 10rem; border: 1px solid var(--line); background: #fff;
+  transition: transform 0.15s ease;
+}
+.page-tile img.rot-90 { transform: rotate(90deg); }
+.page-tile img.rot-180 { transform: rotate(180deg); }
+.page-tile img.rot-270 { transform: rotate(270deg); }
+.page-tile.removed { opacity: 0.45; border-style: dashed; }
+.page-label { text-align: center; font-size: 0.9rem; margin: 0.4rem 0; }
+.tile-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; justify-content: center; }

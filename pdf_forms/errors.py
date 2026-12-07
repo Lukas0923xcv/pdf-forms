@@ -104,7 +104,7 @@ def session_expired() -> AppError:
 def too_many_requests(limit: int) -> AppError:
     return AppError(
         "too_many_requests",
-        f"Von Ihrer Adresse kamen in der letzten Stunde mehr als {limit} Uploads und erstellte PDFs. "
+        f"Von Ihrer Adresse kamen in der letzten Stunde mehr als {limit} Uploads und erzeugte Dateien. "
         "Bitte versuchen Sie es später erneut.",
         status=429,
     )
@@ -140,3 +140,52 @@ def internal() -> AppError:
 
 def unreadable_pdf() -> AppError:
     return AppError("unreadable_pdf", "Das PDF konnte nicht verarbeitet werden.", status=422)
+
+
+def copy_not_allowed() -> AppError:
+    return AppError(
+        "copy_not_allowed",
+        "Das PDF ist geschützt und erlaubt nicht, Inhalte herauszukopieren. Bitte verwenden Sie eine ungeschützte Fassung.",
+    )
+
+
+def assemble_not_allowed() -> AppError:
+    return AppError(
+        "assemble_not_allowed",
+        "Das PDF ist geschützt und erlaubt nicht, Seiten zu verändern. Bitte verwenden Sie eine ungeschützte Fassung.",
+    )
+
+
+def not_office() -> AppError:
+    return AppError(
+        "not_office",
+        "Die Datei ist kein Word-, OpenDocument- oder RTF-Dokument (.docx, .doc, .odt, .rtf).",
+    )
+
+
+def not_image() -> AppError:
+    return AppError("not_image", "Die Datei ist kein JPG- oder PNG-Bild.")
+
+
+def image_too_large() -> AppError:
+    return AppError("image_too_large", "Ein Bild hat zu viele Pixel. Erlaubt sind höchstens 100 Megapixel.")
+
+
+def too_many_files(limit: int) -> AppError:
+    return AppError("too_many_files", f"Bitte höchstens {limit} Dateien auf einmal auswählen.")
+
+
+def tool_missing() -> AppError:
+    return AppError("tool_missing", "Diese Umwandlung ist auf diesem Server nicht eingerichtet.", status=503)
+
+
+def conversion_failed() -> AppError:
+    return AppError("conversion_failed", "Die Datei konnte nicht umgewandelt werden.", status=422)
+
+
+def conversion_timeout() -> AppError:
+    return AppError(
+        "conversion_timeout",
+        "Die Umwandlung hat zu lange gedauert und wurde abgebrochen. Bitte versuchen Sie es mit einer kleineren Datei.",
+        status=422,
+    )

@@ -120,7 +120,7 @@ def _configure(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m pdf_forms", description="PDF-Formulare im Browser ausfüllen.")
+    parser = argparse.ArgumentParser(prog="python -m pdf_forms", description="PDF-Formulare ausfüllen und PDFs umwandeln.")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
     serve = sub.add_parser("serve", help="Webserver starten")
