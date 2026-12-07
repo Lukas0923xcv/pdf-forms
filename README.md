@@ -141,6 +141,7 @@ Die Datei `/etc/pdf-forms/config.json` enthält den Hash des Passworts und den S
 ## Grenzen
 
 - Die Erkennung auf Seiten ohne Formularfelder arbeitet mit festen Regeln und trifft nicht jedes Formular. Deshalb kommt dort vor dem Ausfüllen immer «Felder prüfen». Erkannt werden Linien mit einer Beschriftung daneben, darüber oder darunter (auch getippte Unterstriche und Punktlinien), leere Kästen und Tabellenzellen, Reihen kleiner Kästchen für je ein Zeichen und Ankreuzfelder. Nicht erkannt werden Flächen, die nur farbig hinterlegt sind und keinen Rahmen haben. Mehrere Ankreuzfelder werden nur dann zu einer Auswahl zusammengefasst, wenn sie in einer Zeile stehen und Ja/Nein, Herr/Frau oder Ähnliches heissen oder rund sind.
+- Bei Reihen von Zeichenkästchen und bei Feldern mit mehreren Schreiblinien setzt die Anwendung den Text in die einzelnen Kästchen und auf die einzelnen Linien. Das gilt, solange der Rahmen dort bleibt, wo die Erkennung ihn gesetzt hat. Nach dem Verschieben oder einer Grössenänderung richtet sich der Text am Rahmen aus.
 - Auf gescannten Seiten wird nichts erkannt, und es gibt keine Texterkennung (OCR). Felder zeichnet man von Hand ein.
 - Unterschriftsfelder füllt die Anwendung nicht aus. Sie bleiben leer.
 - Geschrieben wird in Helvetica, schwarz, höchstens 11 Punkt. Text, der nicht in sein Feld passt, wird bis 5 Punkt verkleinert. Reicht auch das nicht, meldet das Formular das Feld.
@@ -200,6 +201,8 @@ pytest
 ```
 
 Die Test-PDFs in `tests/fixtures` erzeugt `python tests/fixtures/make_fixtures.py`.
+
+Bei jedem Push auf `main` und bei jedem Pull Request laufen in GitHub Actions (`.github/workflows/tests.yml`) pytest unter Python 3.12 und 3.13 und shellcheck für `deploy/install.sh`. Der Installer selbst wird dort nicht ausgeführt.
 
 ## Lizenzen der Abhängigkeiten
 
