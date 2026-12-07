@@ -4,13 +4,22 @@ Eine Webanwendung zum Ausfüllen von PDF-Formularen. Man lädt ein PDF hoch, die
 
 Die Anwendung läuft auf dem eigenen Server. Sie braucht keinen Cloud-Dienst und keine KI-Schnittstelle, es entstehen keine laufenden Kosten.
 
-## Was funktioniert
+## Was die Anwendung mit welchem PDF macht
 
-| PDF | Stand |
+Die Art wird pro Seite bestimmt.
+
+| Seite | Verhalten |
 |---|---|
 | mit Formularfeldern (AcroForm) | Die Felder werden gelesen und als Formularfelder ausgefüllt. Sie bleiben bearbeitbar, ausser man wählt «Formularfelder einbetten». |
-| ohne Formularfelder | Noch nicht. Die Erkennung von Linien und Kästchen folgt mit dem nächsten Update. |
-| gescannt (Seiten sind Bilder) | Noch nicht. Geplant ist, die Felder von Hand einzuzeichnen. Eine Texterkennung (OCR) gibt es nicht. |
+| ohne Formularfelder | Die Anwendung sucht Linien, Kästen, Tabellenzellen und Ankreuzfelder und beschriftet sie mit dem Text daneben. Die Werte kommen als Text in Helvetica auf die Seite. |
+| gescannt (die Seite ist ein Bild) | Hier wird nichts erkannt. Die Felder zeichnet man in «Felder prüfen» von Hand ein. Die Werte kommen als Text über das Bild, das Bild selbst bleibt unverändert. |
+
+## Ablauf
+
+1. PDF wählen: eine Datei in das Fenster ziehen oder auswählen.
+2. Felder prüfen: Die Seiten erscheinen mit einem Rahmen um jedes Feld. Rahmen lassen sich verschieben, in der Grösse ändern, löschen und neu aufziehen. Bezeichnung und Typ (Text, mehrzeilig, Datum, Kästchen, Auswahl) lassen sich ändern. Bei PDFs, die nur Formularfelder haben, entfällt der Schritt. Er bleibt über den Knopf «Felder prüfen» im Formular erreichbar.
+3. Ausfüllen: Die Felder stehen als Webformular in Lesereihenfolge, nach Seiten gruppiert. Pflichtfelder sind markiert und werden vor dem Absenden geprüft.
+4. PDF erstellen: Das ausgefüllte PDF wird als `<Name>_ausgefuellt.pdf` heruntergeladen.
 
 ## Installation auf Debian 13 (LXC)
 
@@ -131,7 +140,10 @@ Die Datei `/etc/pdf-forms/config.json` enthält den Hash des Passworts und den S
 
 ## Grenzen
 
+- Die Erkennung auf Seiten ohne Formularfelder arbeitet mit festen Regeln und trifft nicht jedes Formular. Deshalb kommt dort vor dem Ausfüllen immer «Felder prüfen». Erkannt werden Linien mit einer Beschriftung daneben, darüber oder darunter (auch getippte Unterstriche und Punktlinien), leere Kästen und Tabellenzellen, Reihen kleiner Kästchen für je ein Zeichen und Ankreuzfelder. Nicht erkannt werden Flächen, die nur farbig hinterlegt sind und keinen Rahmen haben. Mehrere Ankreuzfelder werden nur dann zu einer Auswahl zusammengefasst, wenn sie in einer Zeile stehen und Ja/Nein, Herr/Frau oder Ähnliches heissen oder rund sind.
+- Auf gescannten Seiten wird nichts erkannt, und es gibt keine Texterkennung (OCR). Felder zeichnet man von Hand ein.
 - Unterschriftsfelder füllt die Anwendung nicht aus. Sie bleiben leer.
+- Geschrieben wird in Helvetica, schwarz, höchstens 11 Punkt. Text, der nicht in sein Feld passt, wird bis 5 Punkt verkleinert. Reicht auch das nicht, meldet das Formular das Feld.
 - Skripte im PDF laufen nicht. Felder, die ein Formular aus anderen Feldern berechnet, aktualisieren sich erst in einem PDF-Programm.
 - Reine XFA-Formulare (ohne AcroForm-Felder) werden abgelehnt.
 - PDFs, die sich nur mit Passwort öffnen lassen oder deren Berechtigungen das Ausfüllen verbieten, werden abgelehnt. Bei allen anderen verschlüsselten PDFs bleibt die Verschlüsselung erhalten.

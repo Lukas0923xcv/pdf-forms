@@ -1,0 +1,350 @@
+[
+ {
+  "page": 0,
+  "kind": "line",
+  "type": "text",
+  "label": "Name",
+  "box": [
+   110,
+   132,
+   290,
+   132
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "line",
+  "type": "text",
+  "label": "Vorname",
+  "box": [
+   362,
+   132,
+   523,
+   132
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "line",
+  "type": "text",
+  "label": "Strasse, Nr",
+  "box": [
+   72,
+   176,
+   523,
+   176
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "cells",
+  "type": "text",
+  "label": "PLZ",
+  "box": [
+   110,
+   192,
+   169,
+   208
+  ],
+  "cells": [
+   [
+    110,
+    192,
+    124,
+    208
+   ],
+   [
+    125,
+    192,
+    139,
+    208
+   ],
+   [
+    140,
+    192,
+    154,
+    208
+   ],
+   [
+    155,
+    192,
+    169,
+    208
+   ]
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "line",
+  "type": "text",
+  "label": "Ort",
+  "box": [
+   215,
+   207,
+   523,
+   207
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "line",
+  "type": "date",
+  "label": "Geburtsdatum",
+  "box": [
+   140.92,
+   236.5,
+   241.0,
+   236.5
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "line",
+  "type": "text",
+  "label": "Telefon",
+  "box": [
+   108.13,
+   262,
+   247.13,
+   262
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "check",
+  "type": "radio",
+  "label": "Herr",
+  "box": [
+   150,
+   287,
+   160,
+   297
+  ],
+  "group": "Anrede"
+ },
+ {
+  "page": 0,
+  "kind": "check",
+  "type": "radio",
+  "label": "Frau",
+  "box": [
+   215,
+   287,
+   225,
+   297
+  ],
+  "group": "Anrede"
+ },
+ {
+  "page": 0,
+  "kind": "check",
+  "type": "radio",
+  "label": "Ja",
+  "box": [
+   215,
+   309,
+   225,
+   319
+  ],
+  "group": "Mitglied im Verein?"
+ },
+ {
+  "page": 0,
+  "kind": "check",
+  "type": "radio",
+  "label": "Nein",
+  "box": [
+   275,
+   309,
+   285,
+   319
+  ],
+  "group": "Mitglied im Verein?"
+ },
+ {
+  "page": 0,
+  "kind": "check",
+  "type": "checkbox",
+  "label": "Ich möchte den Newsletter erhalten",
+  "box": [
+   72,
+   337,
+   82,
+   347
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "check",
+  "type": "checkbox",
+  "label": "Ich akzeptiere die Teilnahmebedingungen",
+  "box": [
+   72.4,
+   357.9,
+   80.3,
+   365.8
+  ],
+  "required": true
+ },
+ {
+  "page": 0,
+  "kind": "box",
+  "type": "text",
+  "label": "E-Mail",
+  "box": [
+   200,
+   385,
+   523,
+   405
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "box",
+  "type": "text",
+  "label": "Beruf",
+  "box": [
+   200,
+   405,
+   523,
+   425
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "box",
+  "type": "text",
+  "label": "Arbeitgeber",
+  "box": [
+   200,
+   425,
+   523,
+   445
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "rules",
+  "type": "multiline",
+  "label": "Bemerkungen",
+  "box": [
+   72,
+   480,
+   523,
+   516
+  ],
+  "rules": [
+   [
+    150,
+    523,
+    480
+   ],
+   [
+    72,
+    523,
+    498
+   ],
+   [
+    72,
+    523,
+    516
+   ]
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "box",
+  "type": "multiline",
+  "label": "Begründung der Anmeldung",
+  "box": [
+   72,
+   554,
+   523,
+   620
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "line",
+  "type": "text",
+  "label": "Ort, Datum",
+  "box": [
+   72,
+   730,
+   250,
+   730
+  ]
+ },
+ {
+  "page": 0,
+  "kind": "line",
+  "type": "signature",
+  "label": "Unterschrift",
+  "box": [
+   300,
+   730,
+   523,
+   730
+  ]
+ },
+ {
+  "page": 1,
+  "kind": "line",
+  "type": "text",
+  "label": "Kursort",
+  "box": [
+   120,
+   112,
+   400,
+   112
+  ]
+ },
+ {
+  "page": 1,
+  "kind": "line",
+  "type": "date",
+  "label": "Kursdatum",
+  "box": [
+   495,
+   112,
+   780,
+   112
+  ]
+ },
+ {
+  "page": 1,
+  "kind": "check",
+  "type": "checkbox",
+  "label": "Vormittag",
+  "box": [
+   60,
+   141,
+   70,
+   151
+  ]
+ },
+ {
+  "page": 1,
+  "kind": "check",
+  "type": "checkbox",
+  "label": "Nachmittag",
+  "box": [
+   160,
+   141,
+   170,
+   151
+  ]
+ },
+ {
+  "page": 1,
+  "kind": "box",
+  "type": "text",
+  "label": "Notfallkontakt (Name und Telefon)",
+  "box": [
+   60,
+   206,
+   780,
+   232
+  ]
+ }
+]

@@ -2,6 +2,7 @@
 
 import { api, ApiError } from "./api.js";
 import { clear, h } from "./dom.js";
+import { renderEditor } from "./editor.js";
 import { renderForm, usable } from "./form.js";
 
 const app = document.getElementById("app");
@@ -164,7 +165,28 @@ async function upload(file) {
   }
   state.doc = doc;
   state.values = { ...doc.initial };
-  showFill();
+  // Fields that were detected have to be checked first. Real form fields do not.
+  if (doc.needs_review) showReview();
+  else showFill();
+}
+
+// ----------------------------------------------------------------- review
+
+function showReview() {
+  chrome(true);
+  setStep("review");
+  const doc = state.doc;
+  const root = h("div", null);
+  renderEditor(root, doc, {
+    onSave: async (fields, showError) => {
+      const result = await attempt(() => api.saveFields(doc.id, fields), showError);
+      if (!result) return;
+      doc.fields = result.fields;
+      if (doc.fields.length) delete doc.notice;
+      showFill();
+    },
+  });
+  view(root);
 }
 
 // ------------------------------------------------------------------- fill
@@ -176,6 +198,7 @@ function showFill() {
   const root = h("div", null);
   if (doc.notice && !doc.fields.some(usable)) root.append(h("p", { class: "notice" }, doc.notice));
   renderForm(root, doc, state.values, {
+    onReview: showReview,
     onSubmit: async (flatten, showErrors) => {
       const result = await attempt(() => api.fill(doc.id, state.values, flatten), (message, error) => {
         const problems = error instanceof ApiError && error.details.fields ? error.details.fields : {};

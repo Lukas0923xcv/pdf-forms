@@ -47,7 +47,9 @@ class Field:
 
     # Text drawn onto the page (flat and scanned pages, manual boxes)
     valign: str = "bottom"
-    baselines: list[float] | None = None
+    # ruled lines of a multiline area, each as [x0, x1, y]
+    rules: list[list[float]] | None = None
+    # the boxes of a comb field, one character each
     cells: list[list[float]] | None = None
 
     def to_dict(self) -> dict:
@@ -147,7 +149,7 @@ def merge_client_fields(current: list[Field], incoming: list, page_count: int) -
             new.valign = existing.valign
             # Layout hints only stay valid while the box is where detection put it.
             if _same_bbox(existing.bbox, bbox):
-                new.baselines = existing.baselines if ftype == "multiline" else None
+                new.rules = existing.rules if ftype == "multiline" else None
                 new.cells = existing.cells if ftype in ("text", "date") else None
         valign = raw.get("valign")
         if valign in VALIGNS:

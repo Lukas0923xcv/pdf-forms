@@ -160,6 +160,41 @@ input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; m
 }
 .caption { text-align: center; color: var(--muted); font-size: 0.875rem; margin-top: 0.5rem; }
 
+/* ---------------------------------------------------------------- editor */
+
+.editor { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 2rem; align-items: start; }
+.pages { display: grid; gap: 1.5rem; min-width: 0; }
+.page-block .caption { text-align: left; margin: 0 0 0.4rem; }
+.page-view.editable { width: 100%; cursor: crosshair; touch-action: none; user-select: none; }
+.frame {
+  position: absolute; border: 1.5px solid var(--accent); background: rgba(31, 95, 168, 0.1);
+  border-radius: 2px; cursor: move; overflow: hidden;
+}
+.frame.mark { background: rgba(31, 95, 168, 0.2); }
+.frame.locked { border-style: dashed; border-color: var(--muted); background: rgba(91, 91, 87, 0.1); cursor: pointer; }
+.frame.off { opacity: 0.35; }
+.frame.selected { border: 2px solid #e07b00; background: rgba(240, 160, 32, 0.22); overflow: visible; z-index: 2; }
+.frame.ghost { border: 1.5px dashed #e07b00; background: rgba(240, 160, 32, 0.15); pointer-events: none; }
+.frame .tag {
+  position: absolute; left: 2px; top: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  font-size: 10px; line-height: 1.2; color: var(--accent-dark); white-space: nowrap; pointer-events: none;
+}
+.frame .grip { display: none; }
+.frame.selected:not(.locked) .grip {
+  display: block; position: absolute; right: -7px; bottom: -7px; width: 13px; height: 13px;
+  background: #e07b00; border: 2px solid #fff; border-radius: 50%; cursor: nwse-resize;
+}
+.panel {
+  position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.5rem;
+}
+.panel h1 { font-size: 1.35rem; }
+.panel .help { margin: 0 0 1rem; padding-left: 1.1rem; color: var(--muted); font-size: 0.925rem; }
+.panel .help li { margin-bottom: 0.35rem; }
+.panel-foot { border-top: 1px solid var(--line); margin-top: 1.25rem; padding-top: 1rem; }
+.panel-foot .primary { width: 100%; margin-top: 0.5rem; }
+.signature-note { margin-top: 1rem; }
+
 .noscript { max-width: 40rem; margin: 3rem auto; text-align: center; }
 
 @media (max-width: 1000px) {
@@ -167,6 +202,8 @@ input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; m
   main { padding: 1rem; }
   .fill { grid-template-columns: 1fr; }
   .preview { display: none; }
+  .editor { grid-template-columns: 1fr; }
+  .panel { position: static; max-height: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

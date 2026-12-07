@@ -224,6 +224,8 @@ export function renderForm(root, doc, values, { onSubmit, onReview }) {
           fields.some((f) => f.required) && "Mit * markierte Felder sind Pflichtfelder.")
       : h("p", { class: "notice" }, "In diesem PDF sind keine Felder zum Ausfüllen vorhanden."),
     sections,
+    doc.fields.some((f) => f.enabled !== false && f.type === "signature") && h("p", { class: "hint signature-note" },
+      "Unterschriftsfelder bleiben leer. Unterschreiben Sie das PDF nach dem Herunterladen."),
     h("div", { class: "actions" },
       doc.has_form && doc.can_draw && h("div", { class: "option" }, flatten,
         h("label", { for: "flatten" }, "Formularfelder einbetten (flatten)",

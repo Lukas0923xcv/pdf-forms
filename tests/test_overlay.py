@@ -63,11 +63,24 @@ def test_multiline_shrinks_until_the_text_fits():
 
 def test_multiline_on_ruled_lines_puts_one_text_line_on_each_rule():
     box = pymupdf.Rect(50, 100, 300, 160)
-    rules = [120.0, 140.0, 160.0]
-    lines = overlay.layout_multiline("eins\nzwei\ndrei", box, baselines=rules)
+    rules = [(130.0, 300.0, 120.0), (50.0, 300.0, 140.0), (50.0, 300.0, 160.0)]
+    lines = overlay.layout_multiline("eins\nzwei\ndrei", box, rules=rules)
     assert [line.text for line in lines] == ["eins", "zwei", "drei"]
-    for line, rule in zip(lines, rules):
-        assert rule - 4 < line.baseline < rule
+    for line, (x0, _x1, y) in zip(lines, rules):
+        assert y - 4 < line.baseline < y
+        assert line.x == x0 + overlay.PAD_X
+
+
+def test_text_on_ruled_lines_wraps_to_the_length_of_each_rule():
+    box = pymupdf.Rect(50, 100, 300, 160)
+    rules = [(230.0, 300.0, 120.0), (50.0, 300.0, 140.0), (50.0, 300.0, 160.0)]
+    text = "Ich komme mit dem Zug und brauche einen Parkplatz für das Velo."
+    lines = overlay.layout_multiline(text, box, rules=rules)
+    assert " ".join(line.text for line in lines) == text
+    for line, (x0, x1, _y) in zip(lines, rules):
+        assert x0 <= line.x and line.x + overlay.measure(line.text, line.size) <= x1
+    # the short first rule takes less text than the full ones
+    assert len(lines[0].text) < len(lines[1].text)
 
 
 def test_comb_cells_take_one_character_each():
@@ -122,3 +135,35 @@ def test_width_measurement_matches_the_rendered_text():
     last = page.get_text("words")[-1]
     assert last[2] - x0 == pytest.approx(overlay.measure(text, 11), abs=0.5)
     doc.close()
+
+
+def test_font_is_listed_on_the_page_when_only_a_nested_form_uses_its_name():
+    from pdf_forms import layout
+    source = pymupdf.open()
+    source.new_page().insert_text((72, 100), "Formular", fontname="helv")
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.show_pdf_page(page.rect, source, 0)
+    assert [f[4] for f in page.get_fonts()] == ["helv"]                 # inside the form XObject only
+    assert doc.xref_get_key(page.xref, "Resources/Font")[0] == "null"
+
+    writer = overlay.PageWriter(page)
+    writer.lines([overlay.Line("Güggi", 100, 200, 11)])
+    writer.commit()
+    assert "/helv" in doc.xref_get_key(page.xref, "Resources/Font")[1]
+    # A font that the page does not list has no encoding: ü would come out as U+FFFD.
+    assert "Güggi" in layout.plain_text(page).split()
+
+
+def test_other_font_under_the_name_helv_is_not_used():
+    doc = pymupdf.open()
+    page = doc.new_page()
+    serif = page.insert_font(fontname="serif", fontbuffer=pymupdf.Font("tiro").buffer)
+    resources = int(doc.xref_get_key(page.xref, "Resources")[1].split()[0])
+    doc.xref_set_key(resources, "Font", f"<</helv {serif} 0 R>>")
+    assert [(f[4], "Roman" in f[3]) for f in page.get_fonts()] == [("helv", True)]
+    writer = overlay.PageWriter(page)
+    writer.lines([overlay.Line("Zürich", 100, 200, 11)])
+    writer.commit()
+    spans = [s for b in page.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]]
+    assert [(s["text"], "Nimbus" in s["font"]) for s in spans] == [("Zürich", True)]

@@ -102,7 +102,7 @@ def _draw_page(doc: pymupdf.Document, page_no: int, fields: list[Field], values:
     """Write the values of fields that are not form widgets onto the page."""
     page = doc[page_no]
     writer = overlay.PageWriter(page)
-    height = page.rect.height
+    width, height = page.rect.width, page.rect.height
     for f in fields:
         value = values.get(f.id)
         if not value:
@@ -112,8 +112,8 @@ def _draw_page(doc: pymupdf.Document, page_no: int, fields: list[Field], values:
             if f.type in ("checkbox", "radio"):
                 writer.cross(rect)
             elif f.type == "multiline":
-                rules = [b * height for b in f.baselines] if f.baselines else None
-                writer.lines(overlay.layout_multiline(value, rect, baselines=rules))
+                rules = [(x0 * width, x1 * width, y * height) for x0, x1, y in f.rules] if f.rules else None
+                writer.lines(overlay.layout_multiline(value, rect, rules=rules))
             elif f.type in ("text", "date"):
                 if f.cells:
                     cells = [pdfdoc.denormalize(page, c) for c in f.cells]

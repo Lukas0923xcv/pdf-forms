@@ -51,8 +51,8 @@ def test_manual_fields_are_validated():
 
 def test_layout_hints_are_dropped_when_a_detected_box_moves():
     detected = Field(id="d1", page=0, type="multiline", label="Bemerkung", bbox=[0.1, 0.5, 0.9, 0.6],
-                     baselines=[0.53, 0.56, 0.59], valign="top")
+                     rules=[[0.3, 0.9, 0.53], [0.1, 0.9, 0.56], [0.1, 0.9, 0.59]], valign="top")
     same = merge_client_fields([detected], [detected.to_dict()], page_count=1)[0]
-    assert same.baselines == [0.53, 0.56, 0.59] and same.valign == "top" and same.source == "detected"
+    assert same.rules == detected.rules and same.valign == "top" and same.source == "detected"
     moved = merge_client_fields([detected], [{**detected.to_dict(), "bbox": [0.1, 0.52, 0.9, 0.62]}], page_count=1)[0]
-    assert moved.baselines is None
+    assert moved.rules is None

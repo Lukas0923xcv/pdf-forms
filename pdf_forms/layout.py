@@ -8,6 +8,7 @@ mark places to write on, not text.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import pymupdf
@@ -20,6 +21,12 @@ DESCENT = 0.22
 
 _UNDERSCORES = set("_＿")
 _DOTS = set(".…·․‥")
+
+# Checkboxes are often set as characters: a box from a symbol font, or one
+# of these. They are not text. The image of the page shows them as boxes.
+_SYMBOL_FONT = re.compile(r"dingbat|wingding|webding|symbol", re.IGNORECASE)
+_BOX_CHARS = set("☐☑☒□■▢▣◻◼◽◾❏❐❑❒⬜⬛○◯●❍")
+_BREAK = "\x00"
 
 
 @dataclass
@@ -85,9 +92,11 @@ def _line_chars(line: dict) -> list[_Char]:
     chars: list[_Char] = []
     for span in line["spans"]:
         size = float(span["size"])
+        symbols = bool(_SYMBOL_FONT.search(span.get("font", "")))
         for ch in span["chars"]:
             x0, _, x1, _ = ch["bbox"]
-            chars.append(_Char(ch["c"], min(x0, x1), max(x0, x1), ch["origin"][1], size))
+            c = _BREAK if symbols or ch["c"] in _BOX_CHARS else ch["c"]
+            chars.append(_Char(c, min(x0, x1), max(x0, x1), ch["origin"][1], size))
     chars.sort(key=lambda k: (k.x0, k.x1))
     return chars
 
@@ -129,6 +138,10 @@ def _split_line(chars: list[_Char]) -> tuple[list[Phrase], list[Filler]]:
 
     while i < n:
         ch = chars[i]
+        if ch.c == _BREAK:
+            flush()
+            i += 1
+            continue
         cls = _filler_class(ch.c)
         if cls:
             # Collect the run. Dot leaders are sometimes typed ". . . . .".

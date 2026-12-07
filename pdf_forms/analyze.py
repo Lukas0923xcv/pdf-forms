@@ -1,8 +1,10 @@
 """Find the fields of a document.
 
-Every page is handled according to what it is: a page with form widgets is
-read as an AcroForm page, a page that is one big image as a scan, and
-anything else as a flat page with a text layer.
+Every page is handled according to what it is. A page with form widgets is
+read as an AcroForm page. A flat page has no widgets: its lines and boxes
+are found in a rendering of the page and labelled with the text layer. A
+page that is one big image is a scan. Nothing is detected there, the user
+draws the fields by hand.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from typing import Callable
 import numpy as np
 import pymupdf
 
-from . import acroform, errors, layout, pdfdoc
+from . import acroform, detect, errors, layout, pdfdoc, raster
 from .model import Field
 
 ACROFORM = "acroform"
@@ -133,10 +135,18 @@ def analyze(doc: pymupdf.Document, progress: Callable[[int, int], None] | None =
             page = doc[number]
             kind = classify(page)
             pages[number]["kind"] = kind
+            flat = None
             if kind == ACROFORM:
                 phrases, _ = layout.page_text(page)
                 acro.extend(acroform.read_page(page, phrases, initial))
+            elif kind == FLAT:
+                phrases, _ = layout.page_text(page)
+                flat = (phrases, *raster.render_gray(page), page.rect.width, page.rect.height)
             page = None
+        if flat:
+            # The image work needs no access to the document and runs without the lock.
+            phrases, gray, scale, width, height = flat
+            other.extend(detect.build(raster.detect(gray, scale), phrases, number, width, height))
         if progress:
             progress(number + 1, total)
     with pdfdoc.PDF_LOCK:

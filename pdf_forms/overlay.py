@@ -18,6 +18,7 @@ import unicodedata
 from dataclasses import dataclass
 
 import pymupdf
+from pymupdf import mupdf
 
 FONT_MAX = 11.0
 FONT_MIN = 5.0
@@ -109,23 +110,27 @@ class Line:
     size: float
 
 
-def _wrap(text: str, width: float, size: float) -> list[str]:
+def _wrap(text: str, width, size: float) -> list[str]:
+    """Break text into lines. `width` is a number, or a function that gives
+    the width of line n for boxes whose lines differ in length."""
+    width_of = width if callable(width) else (lambda _n: width)
     lines: list[str] = []
     for paragraph in text.split("\n"):
         words = paragraph.split(" ")
         current = ""
         for word in words:
             trial = word if not current else current + " " + word
-            if measure(trial, size) <= width:
+            if measure(trial, size) <= width_of(len(lines)):
                 current = trial
                 continue
             if current:
                 lines.append(current)
                 current = ""
             # A single word wider than the box is broken between characters.
-            while word and measure(word, size) > width:
+            while word and measure(word, size) > width_of(len(lines)):
+                limit = width_of(len(lines))
                 cut = len(word)
-                while cut > 1 and measure(word[:cut], size) > width:
+                while cut > 1 and measure(word[:cut], size) > limit:
                     cut -= 1
                 lines.append(word[:cut])
                 word = word[cut:]
@@ -167,25 +172,30 @@ def layout_single(text: str, rect: pymupdf.Rect, *, valign: str = "bottom", max_
     return [Line(text, x, baseline, size)]
 
 
-def layout_multiline(text: str, rect: pymupdf.Rect, *, baselines: list[float] | None = None,
+def layout_multiline(text: str, rect: pymupdf.Rect, *, rules: list[tuple[float, float, float]] | None = None,
                      max_size: float = FONT_MAX, min_size: float = FONT_MIN, pad_x: float = PAD_X) -> list[Line]:
-    """Wrap text into the box. With `baselines` (the y positions of ruled
-    lines) every text line sits on one rule. The size shrinks until all of
-    the text fits."""
+    """Wrap text into the box. With `rules` (the ruled lines of the area as
+    x0, x1, y) every text line sits on one rule and is as long as that rule:
+    the first one is often shorter because a label stands in front of it.
+    The size shrinks until all of the text fits."""
     if not text:
         return []
     avail_w = max(rect.width - 2 * pad_x, 1.0)
-    if baselines:
-        rules = sorted(baselines)
-        gaps = [b - a for a, b in zip(rules, rules[1:])]
-        first_gap = rules[0] - rect.y0
-        spacing = min(gaps + [first_gap]) if gaps else first_gap
+    if rules:
+        rules = sorted(rules, key=lambda r: r[2])
+        ys = [r[2] for r in rules]
+        spacing = min([b - a for a, b in zip(ys, ys[1:])] + [ys[0] - rect.y0])
         size = min(max_size, spacing / (CAP_ASCENT + DESCENT + 0.05))
         size = max(size, min_size)
+
+        def width_of(n: int) -> float:
+            x0, x1, _ = rules[min(n, len(rules) - 1)]
+            return max(x1 - x0 - 2 * pad_x, 1.0)
+
         while True:
-            lines = _wrap(text, avail_w, size)
+            lines = _wrap(text, width_of, size)
             if len(lines) <= len(rules):
-                return [Line(t, rect.x0 + pad_x, rules[i] - DESCENT * size - LINE_GAP, size)
+                return [Line(t, rules[i][0] + pad_x, rules[i][2] - DESCENT * size - LINE_GAP, size)
                         for i, t in enumerate(lines) if t]
             if size <= min_size:
                 raise TextError("ist zu lang für das Feld")
@@ -311,6 +321,7 @@ class PageWriter:
         self.derotation = page.derotation_matrix
         self.shape = page.new_shape()
         self._fonts: set[str] = set()
+        self._helv: bool | None = None
         self.dirty = False
         self._isolated = False
 
@@ -328,12 +339,44 @@ class PageWriter:
     def _point(self, x: float, y: float) -> pymupdf.Point:
         return pymupdf.Point(x, y) * self.derotation
 
+    def _register(self, name: str, xref: int) -> None:
+        """List the font in the resources of the page itself. PyMuPDF skips
+        that when a form XObject on the page already uses a font under the
+        same name, and the text would point at a font the page does not
+        have."""
+        obj = pymupdf._as_pdf_page(self.page).obj()
+        resources = mupdf.pdf_dict_get_inheritable(obj, pymupdf.PDF_NAME("Resources"))
+        if not mupdf.pdf_is_dict(resources):
+            resources = mupdf.pdf_dict_put_dict(obj, pymupdf.PDF_NAME("Resources"), 2)
+        fonts = mupdf.pdf_dict_get(resources, pymupdf.PDF_NAME("Font"))
+        if not mupdf.pdf_is_dict(fonts):
+            fonts = mupdf.pdf_dict_put_dict(resources, pymupdf.PDF_NAME("Font"), 2)
+        if not mupdf.pdf_dict_gets(fonts, name).m_internal:
+            pdf = pymupdf._as_pdf_document(self.page.parent)
+            mupdf.pdf_dict_puts(fonts, name, mupdf.pdf_new_indirect(pdf, xref, 0))
+
+    def _standard_helvetica(self) -> bool:
+        """Whether the name «helv» stands for the standard Helvetica on this
+        page. PyMuPDF reuses a font the page already has under that name,
+        whatever it is. If it is something else, all text is set in the
+        embedded font instead."""
+        if self._helv is None:
+            doc = self.page.parent
+            xref = self.page.insert_font(fontname="helv")
+            self._helv = (doc.xref_get_key(xref, "BaseFont")[1] == "/Helvetica"
+                          and doc.xref_get_key(xref, "Encoding")[1] == "/WinAnsiEncoding"
+                          and doc.xref_get_key(xref, "FontDescriptor")[0] == "null")
+            if self._helv:
+                self._register("helv", xref)
+        return self._helv
+
     def _fontname(self, key: str, plain: bool) -> str:
-        if key == "helv" and plain:
+        if key == "helv" and plain and self._standard_helvetica():
             return "helv"
         name = EMBEDDED_HELV if key == "helv" else EMBEDDED_CJK
         if name not in self._fonts:
-            self.page.insert_font(fontname=name, fontbuffer=font(key).buffer)
+            xref = self.page.insert_font(fontname=name, fontbuffer=font(key).buffer)
+            self._register(name, xref)
             self._fonts.add(name)
         return name
 
