@@ -461,3 +461,136 @@ def test_options_reach_the_process(tmp_path):
     assert "Seite 2" in texts(tmp_path / "ergebnis.pdf")[1]
     # the job, with its passwords, is never written to a file
     assert sorted(p.name for p in tmp_path.iterdir()) == ["ergebnis.pdf", "home"]
+
+
+# ------------------------------------------------ text, signature, redaction
+
+def rotated_pdf(tmp_path, rotation=90):
+    """One A4 page with a word near the top left of the page as shown, a
+    frame along the page edge, and the given rotation."""
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.draw_rect(pymupdf.Rect(5, 5, 590, 837), color=(0, 0, 1))
+    page.insert_text((100, 100), "GEHEIM bleibt", fontsize=20)
+    page.set_rotation(rotation)
+    path = tmp_path / "gedreht.pdf"
+    doc.save(path)
+    return path
+
+
+def shown_words(page):
+    from pdf_forms.layout import contents_textpage
+    return {w[4]: pymupdf.Rect(w[:4]) for w in contents_textpage(page).extractWORDS()}
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 270])
+def test_place_writes_upright_into_the_box_shown(tmp_path, rotation):
+    source = rotated_pdf(tmp_path, rotation)
+    sig = tmp_path / "bild-01.png"
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 200, 50), True)
+    pix.clear_with(0)
+    pix.set_alpha(bytes([255 if x < 100 else 0 for y in range(50) for x in range(200)]))
+    pix.set_rect(pymupdf.IRect(0, 0, 100, 50), (200, 0, 0, 255))
+    pix.save(sig)
+    items = [{"type": "text", "page": 0, "rect": [0.5, 0.5, 0.9, 0.6], "text": "Ort Datum", "size": 12},
+             {"type": "image", "page": 0, "rect": [0.1, 0.7, 0.5, 0.8], "image": 0}]
+    convert.place([source, sig], tmp_path / "out.pdf", {"items": items}, 100)
+    with pymupdf.open(tmp_path / "out.pdf") as doc:
+        page = doc[0]
+        width, height = page.rect.width, page.rect.height
+        words = shown_words(page)
+        box = pymupdf.Rect(0.5 * width, 0.5 * height, 0.9 * width, 0.6 * height) + (-2, -2, 2, 2)
+        assert words["Ort"] in box and words["Datum"] in box
+        # upright: the words run from left to right on the page as shown
+        assert words["Ort"].x1 < words["Datum"].x0 and words["Ort"].height < 20
+        pix = page.get_pixmap(dpi=72)
+        scale = pix.width / width
+        # the red half of the signature is on the left of its box, the
+        # transparent half shows the white page
+        y = int(0.75 * height * scale)
+        left, right = int(0.2 * width * scale), int(0.4 * width * scale)
+        assert pix.pixel(left, y)[0] > 150 and pix.pixel(left, y)[1] < 80
+        assert pix.pixel(right, y) == (255, 255, 255)
+        assert "GEHEIM" in words
+
+
+def test_place_refuses_text_that_does_not_fit_and_bad_pictures(tmp_path):
+    source = rotated_pdf(tmp_path, 0)
+    items = [{"type": "text", "page": 0, "rect": [0.1, 0.1, 0.12, 0.105], "text": "Sehr langer Text " * 5, "size": 12}]
+    with pytest.raises(errors.AppError) as info:
+        convert.place([source], tmp_path / "out.pdf", {"items": items}, 100)
+    assert "Seite 1" in info.value.message
+    fake = tmp_path / "bild-01.png"
+    fake.write_bytes(b"\x89PNG\r\n\x1a\nkaputt")
+    items = [{"type": "image", "page": 0, "rect": [0.1, 0.1, 0.3, 0.2], "image": 0}]
+    with pytest.raises(errors.AppError) as info:
+        convert.place([source, fake], tmp_path / "out.pdf", {"items": items}, 100)
+    assert info.value.code == "not_image"
+
+
+@pytest.mark.parametrize("rotation", [0, 90])
+def test_redact_removes_text_fields_and_links_under_the_box_only(tmp_path, rotation):
+    doc = pymupdf.open(rotated_pdf(tmp_path, 0))
+    page = doc[0]
+    page.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(95, 80, 180, 105), "uri": "https://example.org"})
+    for name, rect, value in (("geheim", pymupdf.Rect(100, 300, 300, 320), "Kontonummer"),
+                              ("offen", pymupdf.Rect(100, 500, 300, 520), "bleibt")):
+        widget = pymupdf.Widget()
+        widget.field_name, widget.field_type, widget.rect = name, pymupdf.PDF_WIDGET_TYPE_TEXT, rect
+        widget.field_value = value
+        page.add_widget(widget)
+    page.set_rotation(rotation)
+    # an earlier version of the page stays in the file with an incremental save
+    doc.save(tmp_path / "in.pdf")
+    doc.close()
+    with pymupdf.open(tmp_path / "in.pdf") as doc:
+        page = doc[0]
+        width, height = page.rect.width, page.rect.height
+        word = shown_words(page)["GEHEIM"]
+        field = pymupdf.Rect(100, 300, 300, 320) * page.rotation_matrix
+    areas = [{"page": 0, "rect": [r.x0 / width, r.y0 / height, r.x1 / width, r.y1 / height]}
+             for r in (word + (-1, -1, 1, 1), field)]
+    result = convert.redact([tmp_path / "in.pdf"], tmp_path / "out.pdf", {"areas": areas}, 100)
+    assert result["removed"] == ["Seite 1: 2 Bereiche"]
+    data = (tmp_path / "out.pdf").read_bytes()
+    with pymupdf.open(tmp_path / "out.pdf") as doc:
+        page = doc[0]
+        assert page.rotation == rotation
+        assert "GEHEIM" not in shown_words(page) and "bleibt" in shown_words(page)
+        assert [w.field_name for w in page.widgets()] == ["offen"]
+        assert not page.get_links()
+        # the blue frame along the edge crosses no box completely and stays
+        assert any(d["color"] == (0.0, 0.0, 1.0) for d in page.get_drawings())
+        assert doc.version_count == 1
+        unpacked = doc.tobytes(expand=255)
+    assert b"GEHEIM" not in data and b"Kontonummer" not in unpacked
+
+
+def test_redact_blanks_pixels_of_a_scan(tmp_path):
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 400, 400), False)
+    pix.clear_with(255)
+    pix.set_rect(pymupdf.IRect(0, 0, 400, 400), (10, 120, 10))
+    doc = pymupdf.open()
+    page = doc.new_page(width=400, height=400)
+    page.insert_image(page.rect, pixmap=pix)
+    doc.save(tmp_path / "scan.pdf")
+    convert.redact([tmp_path / "scan.pdf"], tmp_path / "out.pdf",
+                   {"areas": [{"page": 0, "rect": [0.0, 0.0, 0.5, 0.5]}]}, 100)
+    with pymupdf.open(tmp_path / "out.pdf") as out:
+        image = pymupdf.Pixmap(out, out[0].get_images()[0][0])
+        assert image.pixel(100, 100) != (10, 120, 10) and image.pixel(300, 300) == (10, 120, 10)
+
+
+def test_redact_and_place_options():
+    with pytest.raises(errors.AppError):
+        convert.redact_options({"areas": []})
+    with pytest.raises(errors.AppError):
+        convert.redact_options({"areas": [{"page": 0, "rect": [0.5, 0.5, 0.4, 0.6]}]})
+    with pytest.raises(errors.AppError):
+        convert.redact_options({"areas": [{"page": True, "rect": [0, 0, 1, 1]}]})
+    assert convert.redact_options({"areas": [{"page": 0, "rect": [-1, 0, 2, 0.5]}]}) == {
+        "areas": [{"page": 0, "rect": [0.0, 0.0, 1.0, 0.5]}]}
+    with pytest.raises(errors.AppError):
+        convert.place_options({"items": [{"type": "text", "page": 0, "rect": [0, 0, 1, 1], "text": "x", "size": 100}]})
+    with pytest.raises(errors.AppError):
+        convert.place_options({"items": [{"type": "skript", "page": 0, "rect": [0, 0, 1, 1]}]})

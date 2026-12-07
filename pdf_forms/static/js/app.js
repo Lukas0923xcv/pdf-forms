@@ -5,6 +5,7 @@ import { clear, h } from "./dom.js";
 import { renderEditor } from "./editor.js";
 import { renderForm, usable } from "./form.js";
 import { GROUPS, TOOLS, dropzone, showJobTool, showPagesTool, toolById } from "./tools.js";
+import { showPlaceTool } from "./placer.js";
 
 const app = document.getElementById("app");
 const stepsEl = document.getElementById("steps");
@@ -353,6 +354,7 @@ function route(message = "", notice = "") {
   leave();
   if (tool.id === "ausfuellen") showStart(message, notice);
   else if (tool.id === "seiten") showPagesTool(ctx, message);
+  else if (tool.purpose) showPlaceTool(ctx, tool, message);
   else showJobTool(ctx, tool, message);
 }
 

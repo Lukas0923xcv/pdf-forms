@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import time
 import zipfile
+from pathlib import Path
 
 import pymupdf
 import pytest
@@ -293,3 +294,81 @@ def test_clean_reports_what_it_removed(browser):
     assert job["report"]["removed"], job
     with pymupdf.open(stream=browser.get(job["result"]["url"]).data, filetype="pdf") as doc:
         assert not doc.metadata["author"] and not doc.metadata["title"]
+
+
+# ------------------------------------------------ text, signature, redaction
+
+def signature_png(width=120, height=40):
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, width, height), True)
+    pix.clear_with(0)
+    pix.set_alpha(bytes([255 if (x + y) % 7 == 0 else 0 for y in range(height) for x in range(width)]))
+    return pix.tobytes("png")
+
+
+def upload_pages(browser, data, purpose):
+    return browser.post("/api/pages", data={"file": (io.BytesIO(data), "Kurs.pdf"), "purpose": purpose},
+                        content_type="multipart/form-data")
+
+
+def test_place_text_and_signature(browser):
+    import base64
+    doc = upload_pages(browser, FLAT.read_bytes(), "place").get_json()
+    assert doc["purpose"] == "place"
+    preview = pymupdf.Pixmap(browser.get(f"/api/documents/{doc['id']}/pages/0").data)
+    assert max(preview.width, preview.height) > 360      # large preview, not a thumbnail
+    image = "data:image/png;base64," + base64.b64encode(signature_png()).decode()
+    items = [
+        {"type": "text", "page": 0, "rect": [0.1, 0.9, 0.6, 0.95], "text": "Zürich, 7. Dezember 2026", "size": 11},
+        {"type": "image", "page": 1, "rect": [0.5, 0.7, 0.8, 0.8], "image": 0},
+    ]
+    response = browser.post(f"/api/documents/{doc['id']}/place", json={"items": items, "images": [image]})
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json()["name"] == "Kurs_ergaenzt.pdf"
+    with pymupdf.open(stream=browser.get(response.get_json()["url"]).data, filetype="pdf") as out:
+        assert "Zürich, 7. Dezember 2026" in out[0].get_text()
+        assert len(out[1].get_images()) == 1 and not out[0].get_images()
+        # the arrange route does not apply to this upload
+    assert browser.post(f"/api/documents/{doc['id']}/arrange", json={"pages": [{"page": 0}]}).status_code == 404
+
+
+@pytest.mark.parametrize("body, code", [
+    ({"items": []}, "invalid_request"),
+    ({"items": [{"type": "image", "page": 0, "rect": [0, 0, 0.5, 0.5], "image": 0}], "images": ["data:image/png;base64,AAAA"]}, "not_image"),
+    ({"items": [{"type": "image", "page": 0, "rect": [0, 0, 0.5, 0.5], "image": 1}], "images": []}, "invalid_request"),
+    ({"items": [{"type": "text", "page": 5, "rect": [0, 0, 0.5, 0.5], "text": "x", "size": 11}]}, "invalid_request"),
+    ({"items": [{"type": "text", "page": 0, "rect": [0, 0, 0.01, 0.004], "text": "viel zu viel Text", "size": 11}]}, "invalid_request"),
+])
+def test_place_refuses_bad_items(browser, app, body, code):
+    doc = upload_pages(browser, FLAT.read_bytes(), "place").get_json()
+    response = browser.post(f"/api/documents/{doc['id']}/place", json=body)
+    assert response.status_code == 400 and response.get_json()["error"]["code"] == code
+    assert not list(Path(app.extensions["pdf_forms"]["store"].work_dir).rglob("bild-*.png"))
+
+
+def test_search_and_redact(browser):
+    doc = upload_pages(browser, FLAT.read_bytes(), "redact").get_json()
+    with pymupdf.open(FLAT) as original:
+        word = original[0].get_text("words")[0][4]
+    hits = browser.post(f"/api/documents/{doc['id']}/search", json={"text": word.lower()}).get_json()["hits"]
+    assert hits and all(h["page"] in (0, 1) and 0 <= h["rect"][0] < h["rect"][2] <= 1 for h in hits)
+    response = browser.post(f"/api/documents/{doc['id']}/redact", json={"areas": hits})
+    assert response.status_code == 200, response.get_json()
+    data = response.get_json()
+    assert data["name"] == "Kurs_geschwaerzt.pdf" and data["removed"]
+    with pymupdf.open(stream=browser.get(data["url"]).data, filetype="pdf") as out:
+        assert word not in " ".join(page.get_text() for page in out)
+        assert out.page_count == 2
+    assert browser.post(f"/api/documents/{doc['id']}/search", json={"text": " "}).status_code == 400
+    assert browser.post(f"/api/documents/{doc['id']}/place", json={"items": []}).status_code == 404
+
+
+def test_page_tools_check_permissions(browser):
+    buffer = io.BytesIO()
+    with pymupdf.open(FLAT) as doc:
+        doc.save(buffer, encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="x", user_pw="",
+                 permissions=pymupdf.PDF_PERM_PRINT | pymupdf.PDF_PERM_ASSEMBLE)
+    for purpose in ("place", "redact"):
+        response = upload_pages(browser, buffer.getvalue(), purpose)
+        assert response.status_code == 400 and response.get_json()["error"]["code"] == "modify_not_allowed"
+    assert upload_pages(browser, buffer.getvalue(), "arrange").status_code == 201
+    assert upload_pages(browser, FLAT.read_bytes(), "drucken").status_code == 400

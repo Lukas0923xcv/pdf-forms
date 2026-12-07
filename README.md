@@ -2,7 +2,7 @@
 
 Eine Webanwendung zum Ausfüllen von PDF-Formularen. Man lädt ein PDF hoch, die Anwendung zeigt dessen Felder als Webformular und gibt das ausgefüllte PDF zurück. Das Original bleibt erhalten: gleiche Seiten, gleiches Seitenformat, gleiche Schriften und Vektorgrafik. Keine Seite wird in ein Bild umgewandelt.
 
-Dazu kommen weitere Werkzeuge: PDF in Word, Office in PDF, Bilder in PDF, PDF in Bilder, PDFs zusammenfügen, PDF teilen, Seiten bearbeiten, Seitenzahlen, Passwort setzen und entfernen, Wasserzeichen und Metadaten entfernen. Die Seite heisst für Besucher «PDF-Werkzeuge».
+Dazu kommen weitere Werkzeuge: Text und Unterschrift, Schwärzen, PDF in Word, Office in PDF, Bilder in PDF, PDF in Bilder, PDFs zusammenfügen, PDF teilen, Seiten bearbeiten, Seitenzahlen, Passwort setzen und entfernen, Wasserzeichen und Metadaten entfernen. Die Seite heisst für Besucher «PDF-Werkzeuge».
 
 Die Anwendung läuft auf dem eigenen Server und ist ohne Anmeldung für alle nutzbar. Sie braucht keinen Cloud-Dienst und keine KI-Schnittstelle, es entstehen keine laufenden Kosten. Impressum, Datenschutzerklärung, Nutzungsbedingungen und eine Seite mit Quellcode und Lizenzen gehören dazu.
 
@@ -33,6 +33,8 @@ Die Startseite zeigt alle Werkzeuge. Jedes hat eine eigene Adresse (zum Beispiel
 
 | Werkzeug | Was passiert | Ergebnis |
 |---|---|---|
+| Text und Unterschrift | Grosse Seitenvorschau, auf der man Rahmen setzt: Text (6 bis 48 Punkt, Helvetica, als echter Text) oder eine Unterschrift. Die Unterschrift wird im Browser gezeichnet oder als JPG/PNG hochgeladen, ein heller Hintergrund wird dabei transparent. Sie kommt als Bild mit ihren Proportionen in den Rahmen. | `<Name>_ergaenzt.pdf` |
+| Schwärzen | Rahmen von Hand ziehen oder alle Stellen eines Suchbegriffs markieren lassen. Unter den Balken entfernt PyMuPDF Text, die Pixel von Bildern, Vektorgrafik, die ganz darunter liegt, sowie Formularfelder, Kommentare und Links, die einen Balken berühren. Danach prüft die Anwendung, dass dort kein Zeichen übrig ist, und schreibt das PDF neu, ohne frühere Fassungen. | `<Name>_geschwaerzt.pdf` |
 | PDF in Word | pdf2docx baut Text, Tabellen und Bilder als Word-Dokument nach. Das Layout kann abweichen, gescannte Seiten bleiben Bilder. | `<Name>.docx` |
 | Office in PDF | LibreOffice wandelt Word (.docx, .doc), Excel (.xlsx, .xls), PowerPoint (.pptx, .ppt), OpenDocument (.odt, .ods, .odp) und .rtf um. Makros laufen nicht, externe Verknüpfungen werden nicht geladen. | `<Name>.pdf` |
 | PDFs zusammenfügen | 2 bis 20 PDFs in wählbarer Reihenfolge. Die Seiten werden unverändert übernommen. | `<Name>_zusammengefuegt.pdf` |
@@ -46,7 +48,7 @@ Die Startseite zeigt alle Werkzeuge. Jedes hat eine eigene Adresse (zum Beispiel
 | Passwort entfernen | Nur mit dem Passwort. Einschränkungen wie «Drucken verboten» hebt nur das Besitzerpasswort auf, das Öffnungspasswort allein genügt dafür nicht. | `<Name>_entsperrt.pdf` |
 | Metadaten entfernen | Entfernt Dokumentinformationen (Autor, Titel, Programm, Daten), XMP-Metadaten, angehängte Dateien, JavaScript, Vorschaubilder und frühere Fassungen. Die Seite zeigt danach, was gefunden wurde. Seiteninhalt und Formularwerte bleiben. | `<Name>_bereinigt.pdf` |
 
-PDFs, deren Berechtigungen das Kopieren von Inhalten verbieten, nimmt «PDF in Word» und «PDF in Bilder» nicht an. PDFs, die das Zusammenstellen von Seiten verbieten, nehmen «PDFs zusammenfügen», «PDF teilen» und «Seiten bearbeiten» nicht an, solche, die Änderungen verbieten, «Seitenzahlen», «Wasserzeichen» und «Metadaten entfernen». PDFs mit Öffnungspasswort nimmt nur «Passwort entfernen» an.
+PDFs, deren Berechtigungen das Kopieren von Inhalten verbieten, nimmt «PDF in Word» und «PDF in Bilder» nicht an. PDFs, die das Zusammenstellen von Seiten verbieten, nehmen «PDFs zusammenfügen», «PDF teilen» und «Seiten bearbeiten» nicht an, solche, die Änderungen verbieten, «Seitenzahlen», «Wasserzeichen» und «Metadaten entfernen». PDFs, die Änderungen verbieten, nehmen auch «Text und Unterschrift» und «Schwärzen» nicht an. PDFs mit Öffnungspasswort nimmt nur «Passwort entfernen» an.
 
 Passwörter gehen dem Umwandlungsprozess über eine Pipe zu. Sie landen weder in einer Datei noch im Protokoll und sind nach dem Vorgang vergessen.
 
@@ -196,7 +198,9 @@ Die Datei `/etc/pdf-forms/config.json` enthält den Schlüssel für die Sitzungs
 - Die Erkennung auf Seiten ohne Formularfelder arbeitet mit festen Regeln und trifft nicht jedes Formular. Deshalb kommt dort vor dem Ausfüllen immer «Felder prüfen». Erkannt werden Linien mit einer Beschriftung daneben, darüber oder darunter (auch getippte Unterstriche und Punktlinien), leere Kästen und Tabellenzellen, Reihen kleiner Kästchen für je ein Zeichen und Ankreuzfelder. Nicht erkannt werden Flächen, die nur farbig hinterlegt sind und keinen Rahmen haben. Mehrere Ankreuzfelder werden nur dann zu einer Auswahl zusammengefasst, wenn sie in einer Zeile stehen und Ja/Nein, Herr/Frau oder Ähnliches heissen oder rund sind.
 - Bei Reihen von Zeichenkästchen und bei Feldern mit mehreren Schreiblinien setzt die Anwendung den Text in die einzelnen Kästchen und auf die einzelnen Linien. Das gilt, solange der Rahmen dort bleibt, wo die Erkennung ihn gesetzt hat. Nach dem Verschieben oder einer Grössenänderung richtet sich der Text am Rahmen aus.
 - Auf gescannten Seiten wird nichts erkannt, und es gibt keine Texterkennung (OCR). Felder zeichnet man von Hand ein.
-- Unterschriftsfelder füllt die Anwendung nicht aus. Sie bleiben leer.
+- Unterschriftsfelder füllt «Formular ausfüllen» nicht aus. Sie bleiben leer. Eine Unterschrift setzt man danach mit «Text und Unterschrift».
+- Eine eingefügte Unterschrift ist ein Bild, keine qualifizierte elektronische Signatur.
+- «Schwärzen» findet mit der Suche nur Text, der als Text im PDF steht. Auf gescannten Seiten markiert man von Hand, entfernt werden dort die Pixel unter dem Balken.
 - Geschrieben wird in Helvetica, schwarz, höchstens 11 Punkt. Text, der nicht in sein Feld passt, wird bis 5 Punkt verkleinert. Reicht auch das nicht, meldet das Formular das Feld.
 - Skripte im PDF laufen nicht. Felder, die ein Formular aus anderen Feldern berechnet, aktualisieren sich erst in einem PDF-Programm.
 - Reine XFA-Formulare (ohne AcroForm-Felder) werden abgelehnt.

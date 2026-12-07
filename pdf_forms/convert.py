@@ -2,7 +2,7 @@
 
 Each conversion runs in a process of its own, started by jobs.py:
 
-    python -m pdf_forms.convert job.json
+    python -m pdf_forms.convert < job spec as JSON
 
 The process has no network (where the kernel allows it), limits on CPU time
 and file size, and is killed after a timeout. A crash or a hostile file
@@ -646,6 +646,197 @@ def clean(inputs: list[Path], output: Path, options: dict, max_pages: int) -> di
         doc.close()
 
 
+# ------------------------------------------------- text, signatures, redaction
+
+MAX_ITEMS = 300
+MAX_PLACED_TEXT = 2000
+PLACE_SIZES = (6, 48)
+SIGNATURE_MAX_SIDE = 3000
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _area(item, pages: int | None) -> tuple[int, tuple[float, float, float, float]]:
+    """Page number and box of one item. The box is given as fractions of the
+    page as it is shown (rotation applied): x0, y0, x1, y1 between 0 and 1."""
+    if not isinstance(item, dict):
+        raise errors.invalid_request()
+    page, rect = item.get("page"), item.get("rect")
+    if not isinstance(page, int) or isinstance(page, bool) or page < 0 or (pages is not None and page >= pages):
+        raise errors.invalid_request()
+    if not isinstance(rect, list) or len(rect) != 4 \
+            or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in rect):
+        raise errors.invalid_request()
+    x0, y0, x1, y1 = (min(max(float(v), 0.0), 1.0) for v in rect)
+    if x1 - x0 < 0.002 or y1 - y0 < 0.002:
+        raise errors.invalid_request()
+    return page, (x0, y0, x1, y1)
+
+
+def _display_rect(page, box):
+    import pymupdf
+
+    w, h = page.rect.width, page.rect.height
+    return pymupdf.Rect(box[0] * w, box[1] * h, box[2] * w, box[3] * h)
+
+
+def place_options(form: dict, images: int | None = None, pages: int | None = None) -> dict:
+    """Checks the items to write: {"type": "text", "page", "rect", "text",
+    "size"} or {"type": "image", "page", "rect", "image": index}."""
+    items = form.get("items")
+    if not isinstance(items, list) or not items:
+        raise errors.invalid_request("Bitte setzen Sie zuerst einen Text oder eine Unterschrift auf eine Seite.")
+    if len(items) > MAX_ITEMS:
+        raise errors.invalid_request(f"Höchstens {MAX_ITEMS} Einträge pro PDF.")
+    checked = []
+    for item in items:
+        page, box = _area(item, pages)
+        kind = item.get("type")
+        if kind == "text":
+            text = str(item.get("text") or "")
+            if not text.strip():
+                continue
+            if len(text) > MAX_PLACED_TEXT:
+                raise errors.invalid_request(f"Ein Text darf höchstens {MAX_PLACED_TEXT} Zeichen lang sein.")
+            size = item.get("size")
+            if not isinstance(size, (int, float)) or isinstance(size, bool) \
+                    or not PLACE_SIZES[0] <= size <= PLACE_SIZES[1]:
+                raise errors.invalid_request()
+            checked.append({"type": "text", "page": page, "rect": list(box), "text": text, "size": float(size)})
+        elif kind == "image":
+            index = item.get("image")
+            if not isinstance(index, int) or isinstance(index, bool) or index < 0 \
+                    or (images is not None and index >= images):
+                raise errors.invalid_request()
+            checked.append({"type": "image", "page": page, "rect": list(box), "image": index})
+        else:
+            raise errors.invalid_request()
+    if not checked:
+        raise errors.invalid_request("Bitte geben Sie den Text ein.")
+    return {"items": checked}
+
+
+def _signature(path: Path):
+    import pymupdf
+
+    with open(path, "rb") as fh:
+        if fh.read(8) != PNG_MAGIC:
+            raise errors.not_image()
+    try:
+        pix = pymupdf.Pixmap(str(path))
+    except Exception:
+        raise errors.not_image() from None
+    if max(pix.width, pix.height) > SIGNATURE_MAX_SIDE:
+        raise errors.image_too_large()
+    return pix
+
+
+def place(inputs: list[Path], output: Path, options: dict, max_pages: int) -> dict:
+    """Write text and pictures (signatures) into boxes the visitor drew.
+    Text is real text in Helvetica, pictures keep their transparency and
+    their proportions. Nothing outside the boxes changes."""
+    import pymupdf
+
+    from .overlay import PageWriter, TextError, clean_text, layout_multiline
+
+    doc = _open_pdf(inputs[0], max_pages, pymupdf.PDF_PERM_MODIFY, errors.modify_not_allowed)
+    try:
+        images = inputs[1:]
+        options = place_options(options, len(images), doc.page_count)
+        pictures = [_signature(path) for path in images]
+        by_page: dict[int, list[dict]] = {}
+        for item in options["items"]:
+            by_page.setdefault(item["page"], []).append(item)
+        for number, items in sorted(by_page.items()):
+            page = doc[number]
+            writer = PageWriter(page)
+            writer.isolate()
+            for item in items:
+                rect = _display_rect(page, item["rect"])
+                if item["type"] == "text":
+                    try:
+                        lines = layout_multiline(clean_text(item["text"], multiline=True), rect,
+                                                 max_size=item["size"], min_size=min(5.0, item["size"]), pad_x=1.0)
+                    except TextError:
+                        raise errors.invalid_request(
+                            f"Ein Text auf Seite {number + 1} passt nicht in seinen Rahmen. "
+                            "Ziehen Sie den Rahmen grösser oder wählen Sie eine kleinere Schrift.") from None
+                    writer.lines(lines)
+                else:
+                    page.insert_image(rect * page.derotation_matrix, pixmap=pictures[item["image"]],
+                                      keep_proportion=True, rotate=page.rotation, overlay=True)
+            writer.commit()
+        doc.save(output, garbage=1, deflate=True)
+        return {"pages": doc.page_count}
+    finally:
+        doc.close()
+
+
+def redact_options(form: dict, pages: int | None = None) -> dict:
+    areas = form.get("areas")
+    if not isinstance(areas, list) or not areas:
+        raise errors.invalid_request("Bitte markieren Sie zuerst, was geschwärzt werden soll.")
+    if len(areas) > MAX_ITEMS:
+        raise errors.invalid_request(f"Höchstens {MAX_ITEMS} Bereiche pro PDF.")
+    checked = []
+    for area in areas:
+        page, box = _area(area, pages)
+        checked.append({"page": page, "rect": list(box)})
+    return {"areas": checked}
+
+
+def redact(inputs: list[Path], output: Path, options: dict, max_pages: int) -> dict:
+    """Remove for good what lies under the boxes: text, the covered pixels
+    of images, vector graphics that lie completely inside, and form fields,
+    annotations and links that touch a box. The boxes are filled black. The
+    PDF is written anew, so no earlier version of the page is left in it."""
+    import pymupdf
+
+    from .layout import contents_textpage
+
+    doc = _open_pdf(inputs[0], max_pages, pymupdf.PDF_PERM_MODIFY, errors.modify_not_allowed)
+    try:
+        options = redact_options(options, doc.page_count)
+        by_page: dict[int, list] = {}
+        for area in options["areas"]:
+            by_page.setdefault(area["page"], []).append(area["rect"])
+        report = []
+        for number, boxes in sorted(by_page.items()):
+            page = doc[number]
+            shown = [_display_rect(page, box) for box in boxes]
+            rects = [r * page.derotation_matrix for r in shown]
+            for widget in list(page.widgets()):
+                if any(widget.rect.intersects(r) for r in rects):
+                    page.delete_widget(widget)
+            for annot in list(page.annots()):
+                if any(annot.rect.intersects(r) for r in rects):
+                    page.delete_annot(annot)
+            for link in page.get_links():
+                if any(link["from"].intersects(r) for r in rects):
+                    page.delete_link(link)
+            for rect in rects:
+                page.add_redact_annot(rect, fill=(0, 0, 0))
+            page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
+                                  graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
+                                  text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+            # A thumbnail of the page would still show the old content.
+            if doc.xref_get_key(page.xref, "Thumb")[0] != "null":
+                doc.xref_set_key(page.xref, "Thumb", "null")
+            # Check: no character may be left with its middle under a box.
+            for word in contents_textpage(page).extractRAWDICT().get("blocks", []):
+                for line in word.get("lines", []):
+                    for span in line.get("spans", []):
+                        for char in span.get("chars", []):
+                            x0, y0, x1, y1 = char["bbox"]
+                            middle = pymupdf.Point((x0 + x1) / 2, (y0 + y1) / 2)
+                            if char["c"].strip() and any(middle in r for r in shown):
+                                raise errors.conversion_failed()
+            report.append(f"Seite {number + 1}: {len(boxes)} {'Bereich' if len(boxes) == 1 else 'Bereiche'}")
+        doc.save(output, garbage=3, deflate=True, clean=True)
+        return {"pages": doc.page_count, "removed": report}
+    finally:
+        doc.close()
+
+
 OPTION_PARSERS = {
     "page-numbers": page_number_options,
     "watermark": watermark_options,
@@ -668,6 +859,8 @@ TOOLS = {
     "protect": protect,
     "unlock": unlock,
     "clean": clean,
+    "place": place,
+    "redact": redact,
 }
 
 

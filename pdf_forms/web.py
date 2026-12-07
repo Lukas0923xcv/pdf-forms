@@ -9,6 +9,8 @@ visitors together keep one visitor from using it up.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import io
 import logging
 import re
@@ -28,7 +30,7 @@ import pymupdf
 from flask import Flask, Response, jsonify, render_template, request, send_file, session
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
-from . import __version__, analyze, convert, errors, fill, jobs, pdfdoc
+from . import __version__, analyze, convert, errors, fill, jobs, layout, pdfdoc
 from .config import Config
 from .model import merge_client_fields
 from .store import Entry, Store
@@ -38,6 +40,14 @@ log = logging.getLogger("pdf_forms")
 PREVIEW_DPI = 120
 PREVIEW_MAX_PIXELS = 2600          # longest side of a preview image
 THUMB_MAX_PIXELS = 360             # longest side of a page in the page editor
+SIGNATURE_MAX_BYTES = 2 * 1024 * 1024
+MAX_SIGNATURES = 10
+# What a PDF uploaded for one of the page tools must allow.
+PAGE_PURPOSES = {
+    "arrange": (pymupdf.PDF_PERM_ASSEMBLE, errors.assemble_not_allowed),
+    "place": (pymupdf.PDF_PERM_MODIFY, errors.modify_not_allowed),
+    "redact": (pymupdf.PDF_PERM_MODIFY, errors.modify_not_allowed),
+}
 PACKAGE = Path(__file__).resolve().parent
 ROOT = PACKAGE.parent
 STATIC = PACKAGE / "static"
@@ -224,6 +234,7 @@ def describe(entry: Entry) -> dict:
                 data["report"] = entry.report
         elif entry.state == "ready" and entry.kind == "pages":
             data["pages"] = entry.page_sizes
+            data["purpose"] = entry.purpose
         return data
     done, total = entry.progress
     data: dict = {
@@ -582,14 +593,19 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
         file = request.files.get("file")
         if file is None or not file.filename:
             raise errors.no_file()
+        purpose = request.form.get("purpose") or "arrange"
+        if purpose not in PAGE_PURPOSES:
+            raise errors.invalid_request()
+        permission, refusal = PAGE_PURPOSES[purpose]
         entry = new_entry(file.filename, "pages", "dokument")
+        entry.purpose = purpose
         try:
             file.save(entry.original)
             with pdfdoc.PDF_LOCK:
                 doc = pdfdoc.open_checked(entry.original, config.max_pages)
                 try:
-                    if not doc.permissions & pymupdf.PDF_PERM_ASSEMBLE:
-                        raise errors.assemble_not_allowed()
+                    if not doc.permissions & permission:
+                        raise refusal()
                     entry.page_sizes = [{"width": round(p.rect.width, 2), "height": round(p.rect.height, 2)}
                                         for p in doc]
                 finally:
@@ -600,9 +616,103 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
         entry.state = "ready"
         return jsonify(describe(entry)), 201
 
+    def pages_entry(doc_id: str, purpose: str) -> Entry:
+        entry = entry_for(doc_id, kind="pages")
+        if entry.purpose != purpose:
+            raise errors.not_found()
+        return entry
+
+    def signatures(data: dict, entry: Entry) -> list[Path]:
+        """The signature pictures as PNG files. The browser sends them as
+        data URLs; the conversion checks that they are real images."""
+        images = data.get("images") or []
+        if not isinstance(images, list) or len(images) > MAX_SIGNATURES:
+            raise errors.invalid_request()
+        paths = []
+        for number, image in enumerate(images, start=1):
+            prefix = "data:image/png;base64,"
+            if not isinstance(image, str) or not image.startswith(prefix):
+                raise errors.not_image()
+            try:
+                raw = base64.b64decode(image[len(prefix):], validate=True)
+            except (ValueError, binascii.Error):
+                raise errors.not_image() from None
+            if len(raw) > SIGNATURE_MAX_BYTES:
+                raise errors.image_too_large()
+            if not raw.startswith(convert.PNG_MAGIC):
+                raise errors.not_image()
+            path = entry.dir / f"bild-{number:02d}.png"
+            path.write_bytes(raw)
+            paths.append(path)
+        return paths
+
+    @app.post("/api/documents/<doc_id>/place")
+    def place_on_pages(doc_id: str):
+        entry = pages_entry(doc_id, "place")
+        check_limit()
+        data = payload()
+        with entry.lock:
+            images = data.get("images") if isinstance(data.get("images"), list) else []
+            options = convert.place_options(data, len(images), len(entry.page_sizes))
+            inputs = [entry.original, *signatures(data, entry)]
+            entry.result = entry.dir / "ergebnis.pdf"
+            entry.filled_name = ""
+            try:
+                convert_now(entry, "place", inputs, options)
+            finally:
+                for path in inputs[1:]:
+                    path.unlink(missing_ok=True)
+            limiter.add(client())
+            entry.filled_name = f"{entry.name}_ergaenzt.pdf"
+            return jsonify({"name": entry.filled_name, "url": f"/api/documents/{entry.id}/download"})
+
+    @app.post("/api/documents/<doc_id>/redact")
+    def redact_pages(doc_id: str):
+        entry = pages_entry(doc_id, "redact")
+        check_limit()
+        options = convert.redact_options(payload(), len(entry.page_sizes))
+        with entry.lock:
+            entry.result = entry.dir / "ergebnis.pdf"
+            entry.filled_name = ""
+            report = convert_now(entry, "redact", [entry.original], options)
+            limiter.add(client())
+            entry.filled_name = f"{entry.name}_geschwaerzt.pdf"
+            return jsonify({"name": entry.filled_name, "url": f"/api/documents/{entry.id}/download",
+                            "removed": report.get("removed", [])})
+
+    @app.post("/api/documents/<doc_id>/search")
+    def search_pages(doc_id: str):
+        """Where a word or phrase stands in the text of the PDF, as boxes to
+        redact. Scanned pages have no text and give no hits."""
+        entry = pages_entry(doc_id, "redact")
+        needle = " ".join(str(payload().get("text") or "").split())
+        if not needle:
+            raise errors.invalid_request("Bitte geben Sie einen Suchbegriff ein.")
+        if len(needle) > 200:
+            raise errors.invalid_request("Der Suchbegriff darf höchstens 200 Zeichen lang sein.")
+        hits = []
+        with entry.lock, pdfdoc.PDF_LOCK:
+            doc = pdfdoc.open_checked(entry.original)
+            try:
+                for number, page in enumerate(doc):
+                    width, height = page.rect.width, page.rect.height
+                    for quad in layout.contents_textpage(page).search(needle, quads=True):
+                        r = quad.rect
+                        hits.append({"page": number, "rect": [
+                            round(max(r.x0 - 1, 0) / width, 5), round(max(r.y0 - 1, 0) / height, 5),
+                            round(min(r.x1 + 1, width) / width, 5), round(min(r.y1 + 1, height) / height, 5)]})
+                        if len(hits) >= convert.MAX_ITEMS:
+                            break
+                    page = None
+                    if len(hits) >= convert.MAX_ITEMS:
+                        break
+            finally:
+                doc.close()
+        return jsonify({"hits": hits})
+
     @app.post("/api/documents/<doc_id>/arrange")
     def arrange_pages(doc_id: str):
-        entry = entry_for(doc_id, kind="pages")
+        entry = pages_entry(doc_id, "arrange")
         check_limit()
         pages = payload().get("pages")
         if not isinstance(pages, list) or not all(isinstance(p, dict) for p in pages):
@@ -632,7 +742,7 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
         count = len(entry.analysis.pages) if entry.kind == "form" else len(entry.page_sizes)
         if not 0 <= number < count:
             raise errors.not_found()
-        small = entry.kind == "pages"
+        small = entry.kind == "pages" and entry.purpose == "arrange"
         cached = entry.dir / f"page-{number}{'-klein' if small else ''}.png"
         with entry.lock:
             if not cached.exists():

@@ -42,6 +42,7 @@ class Entry:
     analysis: Analysis | None = None
     filled_name: str = ""
     page_sizes: list[dict] = field(default_factory=list)   # page editor
+    purpose: str = ""             # page editor: arrange, place or redact
     result: Path | None = None    # file to download, other than filled.pdf
     report: dict = field(default_factory=dict)   # what a conversion has to tell
     process: subprocess.Popen | None = None

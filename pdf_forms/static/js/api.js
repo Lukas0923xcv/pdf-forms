@@ -62,10 +62,14 @@ export const api = {
     for (const [key, value] of Object.entries(options)) form.append(key, value);
     return request("POST", `/api/jobs/${tool}`, { form });
   },
-  pagesUpload: (file) => {
+  pagesUpload: (file, purpose = "arrange") => {
     const form = new FormData();
     form.append("file", file, file.name);
+    form.append("purpose", purpose);
     return request("POST", "/api/pages", { form });
   },
+  place: (id, items, images) => request("POST", `/api/documents/${id}/place`, { json: { items, images } }),
+  redact: (id, areas) => request("POST", `/api/documents/${id}/redact`, { json: { areas } }),
+  search: (id, text) => request("POST", `/api/documents/${id}/search`, { json: { text } }),
   arrange: (id, pages) => request("POST", `/api/documents/${id}/arrange`, { json: { pages } }),
 };

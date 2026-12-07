@@ -3,7 +3,7 @@
 import { api } from "./api.js";
 import { clear, h } from "./dom.js";
 
-const PDF = "application/pdf,.pdf";
+export const PDF = "application/pdf,.pdf";
 
 const OFFICE = ".docx,.doc,.odt,.rtf,.xlsx,.xls,.ods,.pptx,.ppt,.odp";
 
@@ -15,6 +15,13 @@ export const TOOLS = [
     group: 0,
     title: "Formular ausfüllen",
     text: "Felder im PDF erkennen, im Browser ausfüllen und das ausgefüllte PDF herunterladen.",
+  },
+  {
+    id: "text-unterschrift",
+    group: 0,
+    purpose: "place",
+    title: "Text und Unterschrift",
+    text: "Text an eine beliebige Stelle schreiben und eine Unterschrift zeichnen oder als Bild einsetzen.",
   },
   {
     id: "pdf-in-word",
@@ -189,6 +196,13 @@ export const TOOLS = [
     drop: "PDF hierher ziehen",
     note: "Der sichtbare Inhalt der Seiten bleibt unverändert. Nach dem Bereinigen zeigt die Seite, was entfernt wurde.",
   },
+  {
+    id: "schwaerzen",
+    group: 3,
+    purpose: "redact",
+    title: "Schwärzen",
+    text: "Namen, Nummern und andere Stellen endgültig aus einem PDF entfernen, nicht nur überdecken.",
+  },
 ];
 
 export function toolById(id) {
@@ -228,7 +242,7 @@ export function dropzone({ accept, multiple, title, onFiles }) {
   return zone;
 }
 
-function privacyHint(ctx) {
+export function privacyHint(ctx) {
   const legal = (href, text) => h("a", { href, target: "_blank", rel: "noopener" }, text);
   return h("p", { class: "hint" },
     `Höchstens ${ctx.limits().upload_mb} MB pro Vorgang und ${ctx.limits().pages} Seiten. `,
@@ -237,7 +251,7 @@ function privacyHint(ctx) {
     "Mit dem Hochladen akzeptieren Sie die ", legal("/nutzungsbedingungen", "Nutzungsbedingungen"), ".");
 }
 
-function tooBig(ctx, files) {
+export function tooBig(ctx, files) {
   const total = files.reduce((sum, file) => sum + file.size, 0);
   const limit = ctx.limits().upload_mb;
   if (total <= limit * 1024 * 1024) return "";
@@ -467,7 +481,7 @@ async function runJob(ctx, tool, files, options, kept) {
   ], report);
 }
 
-function showDone(ctx, title, result, buttons, extra = null) {
+export function showDone(ctx, title, result, buttons, extra = null) {
   const link = h("a", { class: "button primary", href: result.url, download: result.name }, "Herunterladen");
   ctx.view(h("section", { class: "card" },
     h("h1", null, `${title}: fertig`),
