@@ -162,17 +162,17 @@ grep -q 'include "/etc/nftables.d/\*.nft"' /etc/nftables.conf || echo 'include "
 systemctl enable nftables && systemctl restart nftables
 ```
 
-Prüfen:
-
-```bash
-nft list table inet pdf_forms
-```
+Prüfen, zuerst ein Verbindungsversuch als `pdf-forms`, dann die Regeln:
 
 ```bash
 runuser -u pdf-forms -- python3 -c "import socket; socket.create_connection(('10.0.0.1', 80), 3)"
 ```
 
-Der zweite Befehl muss sofort mit `PermissionError` enden. Eine Zeitüberschreitung oder ein anderer Fehler heisst, dass die Regel nicht greift. Die Seite selbst muss über den Proxy weiter erreichbar sein.
+```bash
+nft list chain inet pdf_forms output
+```
+
+Der erste Befehl endet sofort mit `ConnectionRefusedError`, weil die Regel die Verbindung im Namen des Ziels ablehnt. Dieselbe Meldung käme aber auch von einem Rechner, der auf Port 80 nichts anbietet. Den Ausschlag gibt deshalb der Zähler in der Zeile mit `reject`: Er muss nach dem Versuch über `packets 0` liegen. Die Seite selbst muss über den Proxy weiter erreichbar sein.
 
 Wer zusätzlich auf dem Proxmox-Host sperren will, kann in der Firewall des Containers ausgehende Verbindungen ins LAN verbieten. Das trifft dann aber den ganzen Container, auch `apt`.
 
