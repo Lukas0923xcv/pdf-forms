@@ -117,25 +117,34 @@ def reading_order(fields: list[Field]) -> list[Field]:
 
 
 def analyze(doc: pymupdf.Document, progress: Callable[[int, int], None] | None = None) -> Analysis:
-    """Classify every page and collect the fields of the document."""
-    pages = pdfdoc.page_infos(doc)
+    """Classify every page and collect the fields of the document.
+
+    The PDF lock is taken page by page, so that other requests are served
+    while a long document is being analysed.
+    """
+    with pdfdoc.PDF_LOCK:
+        pages = pdfdoc.page_infos(doc)
     initial: dict = {}
     acro: list[Field] = []
     other: list[Field] = []
-    total = doc.page_count
-    for page in doc:
-        kind = classify(page)
-        pages[page.number]["kind"] = kind
-        if kind == ACROFORM:
-            phrases, _ = layout.page_text(page)
-            acro.extend(acroform.read_page(page, phrases, initial))
+    total = len(pages)
+    for number in range(total):
+        with pdfdoc.PDF_LOCK:
+            page = doc[number]
+            kind = classify(page)
+            pages[number]["kind"] = kind
+            if kind == ACROFORM:
+                phrases, _ = layout.page_text(page)
+                acro.extend(acroform.read_page(page, phrases, initial))
+            page = None
         if progress:
-            progress(page.number + 1, total)
-    if not acro and pdfdoc.has_xfa(doc):
-        raise errors.xfa_only()
-    if acro and not pdfdoc.may_fill_forms(doc):
-        raise errors.restricted_pdf()
-    can_draw = pdfdoc.may_modify(doc)
+            progress(number + 1, total)
+    with pdfdoc.PDF_LOCK:
+        if not acro and pdfdoc.has_xfa(doc):
+            raise errors.xfa_only()
+        if acro and not pdfdoc.may_fill_forms(doc):
+            raise errors.restricted_pdf()
+        can_draw = pdfdoc.may_modify(doc)
     if not acro and not can_draw:
         raise errors.restricted_pdf()
     fields = reading_order(acroform.merge_document_fields(acro) + other)

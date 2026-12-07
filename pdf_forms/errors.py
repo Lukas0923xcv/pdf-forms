@@ -91,3 +91,43 @@ def validation(details: dict[str, str]) -> AppError:
 
 def bad_signature() -> AppError:
     return AppError("bad_signature", "Die Unterschrift ist kein gültiges PNG-Bild.")
+
+
+def unauthenticated() -> AppError:
+    return AppError("unauthenticated", "Bitte melden Sie sich an.", status=401)
+
+
+def bad_password() -> AppError:
+    return AppError("bad_password", "Das Passwort ist falsch.", status=401)
+
+
+def too_many_attempts() -> AppError:
+    return AppError(
+        "too_many_attempts",
+        "Zu viele Anmeldeversuche. Bitte warten Sie einige Minuten.",
+        status=429,
+    )
+
+
+def bad_csrf() -> AppError:
+    return AppError(
+        "bad_csrf",
+        "Die Sitzung ist nicht mehr gültig. Bitte laden Sie die Seite neu.",
+        status=403,
+    )
+
+
+def not_ready() -> AppError:
+    return AppError("not_ready", "Das PDF wird noch untersucht.", status=409)
+
+
+def no_file() -> AppError:
+    return AppError("no_file", "Es wurde keine Datei übermittelt.")
+
+
+def internal() -> AppError:
+    return AppError("internal", "Es ist ein unerwarteter Fehler aufgetreten.", status=500)
+
+
+def unreadable_pdf() -> AppError:
+    return AppError("unreadable_pdf", "Das PDF konnte nicht verarbeitet werden.", status=422)
