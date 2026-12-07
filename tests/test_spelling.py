@@ -10,7 +10,7 @@ SHARP_S = "ß"
 
 def test_no_sharp_s_in_the_app():
     checked = 0
-    paths = [ROOT / "README.md", *(ROOT / "pdf_forms").rglob("*"), *(ROOT / "deploy").rglob("*")]
+    paths = [ROOT / "README.md", *(ROOT / "pdf_forms").rglob("*"), *(ROOT / "deploy").rglob("*"), *(ROOT / "docs").rglob("*")]
     for path in paths:
         if path.is_file() and path.suffix in (".py", ".html", ".js", ".css", ".md", ".sh", ".service", ".conf", ".nft"):
             checked += 1

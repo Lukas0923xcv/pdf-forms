@@ -8,6 +8,8 @@ Die Anwendung läuft auf dem eigenen Server und ist ohne Anmeldung für alle nut
 
 Lizenz: GNU Affero General Public License, Version 3 oder neuer (`LICENSE`). Die Anwendung verwendet PyMuPDF, das unter derselben Lizenz steht.
 
+Eine technische Übersicht auf Englisch (Aufbau, Datenfluss, Sicherheit, Betrieb) steht in [`docs/overview.md`](docs/overview.md).
+
 ## Was die Anwendung mit welchem PDF macht
 
 Die Art wird pro Seite bestimmt.
