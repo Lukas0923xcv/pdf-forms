@@ -92,7 +92,7 @@ Ohne HTTPS geht das Passwort unverschlüsselt über das Netz, und jeder im selbe
 
 `bash deploy/install.sh --domain formulare.example.org` installiert Caddy als Reverse Proxy. Caddy holt das Zertifikat von Let's Encrypt selbst. Dafür muss die Domain auf den Container zeigen, und die Ports 80 und 443 müssen aus dem Internet erreichbar sein. Die Anwendung lauscht dann nur noch auf `127.0.0.1:8000`. Eine vorhandene `/etc/caddy/Caddyfile` wird ersetzt und vorher als `Caddyfile.vor-pdf-forms` gesichert. Die Variante lässt sich auch nachträglich mit demselben Befehl einrichten.
 
-Die Unit von Caddy aus dem Debian-Paket verwendet Mount-Namespaces. Startet Caddy in einem unprivilegierten LXC-Container nicht (`status=226/NAMESPACE` im Protokoll), fehlt dem Container die Option «Nesting». Der Dienst `pdf-forms` selbst kommt ohne aus.
+Die Unit von Caddy aus dem Debian-Paket verwendet Mount-Namespaces. Startet Caddy in einem unprivilegierten LXC-Container nicht (`status=226/NAMESPACE` im Protokoll), fehlt dem Container die Option «Nesting». Der Dienst `pdf-forms` selbst kommt ohne aus. Das Installationsskript zeigt in diesem Fall die letzten Zeilen aus dem Protokoll von Caddy und nennt zwei Befehle: den für einen neuen Versuch nach der Korrektur und den, der die Anwendung ohne Caddy wieder direkt erreichbar macht.
 
 ### Eigener Reverse Proxy auf einem anderen Rechner
 
@@ -159,6 +159,8 @@ Hochgeladene und erzeugte PDFs liegen nur im Arbeitsordner `/var/lib/pdf-forms`,
 - beim Abmelden,
 - nach 60 Minuten ohne Aktivität,
 - beim Starten und beim Stoppen des Dienstes.
+
+Als Aktivität zählt auch das Ausfüllen: Solange jemand im Formular tippt oder in «Felder prüfen» arbeitet, meldet sich die Seite alle paar Minuten beim Server. Die Eingaben selbst stehen bis zum Erstellen des PDF nur im Browser. Beim Neuladen oder Schliessen der Seite mit einem offenen Formular fragt der Browser deshalb nach.
 
 Die Anwendung baut im Betrieb keine Verbindungen nach aussen auf. Es gibt keine Telemetrie, und die Webseite lädt nichts von fremden Servern. Das Protokoll enthält keine Dateinamen und keine Formularinhalte. Bei einem unerwarteten Fehler steht dort die Fehlermeldung des Programms.
 

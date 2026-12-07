@@ -73,7 +73,11 @@ function showLogin(notice) {
     ev.preventDefault();
     error.textContent = "";
     button.disabled = true;
-    const ok = await attempt(() => api.login(input.value), (message) => { error.textContent = message; });
+    // The token of an expired session is no longer accepted: fetch a current one first.
+    const ok = await attempt(async () => {
+      await api.session();
+      return api.login(input.value);
+    }, (message) => { error.textContent = message; });
     button.disabled = false;
     if (ok) showStart();
     else { input.value = ""; input.focus(); }
@@ -192,6 +196,7 @@ function showReview() {
 // ------------------------------------------------------------------- fill
 
 function showFill() {
+  state.result = null;
   chrome(true);
   setStep("fill");
   const doc = state.doc;
@@ -238,6 +243,32 @@ async function startOver() {
 }
 
 // ----------------------------------------------------------------- session
+
+// Typing and drawing happen in the browser alone. The server hears about it
+// every few minutes, so that a session does not expire under somebody at work.
+const PING_EVERY = 2 * 60 * 1000;
+let lastPing = Date.now();
+
+async function keepAlive() {
+  if (!state.doc || Date.now() - lastPing < PING_EVERY) return;
+  lastPing = Date.now();
+  const session = await api.session().catch(() => null);
+  if (session && !session.authenticated && state.doc) {
+    state.doc = null;
+    showLogin("Die Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.");
+  }
+}
+for (const type of ["input", "keydown", "pointerdown"]) {
+  document.addEventListener(type, keepAlive, { capture: true, passive: true });
+}
+
+// The entries exist only in this page. Ask before a reload or the back
+// button throws them away. Once the PDF is created there is nothing to lose.
+window.addEventListener("beforeunload", (ev) => {
+  if (!state.doc || state.result) return;
+  ev.preventDefault();
+  ev.returnValue = "";
+});
 
 document.getElementById("logout").addEventListener("click", async () => {
   await attempt(() => api.logout(), () => {});

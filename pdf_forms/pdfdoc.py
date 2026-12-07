@@ -125,9 +125,10 @@ def page_infos(doc: pymupdf.Document) -> list[dict]:
     return infos
 
 
-def render_png(page: pymupdf.Page, dpi: int) -> bytes:
-    """Render a page for the preview, form widgets included, as a viewer shows it."""
-    pix = page.get_pixmap(dpi=dpi, alpha=False, annots=True)
+def render_png(page: pymupdf.Page, scale: float) -> bytes:
+    """Render a page for the preview, form widgets included, as a viewer
+    shows it. `scale` is in pixels per point."""
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False, annots=True)
     return pix.tobytes("png")
 
 

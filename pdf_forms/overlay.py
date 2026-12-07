@@ -13,6 +13,7 @@ reads upright on rotated pages.
 from __future__ import annotations
 
 import datetime
+import functools
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -98,8 +99,19 @@ def split_runs(text: str) -> list[tuple[str, str]]:
     return runs
 
 
+@functools.lru_cache(maxsize=8192)
+def _advance(key: str, ch: str) -> float:
+    """Width of one character at font size 1. Text has no kerning here, so
+    the width of a text is the sum of its characters times the font size."""
+    return font(key).text_length(ch, fontsize=1)
+
+
+def _char_widths(text: str, size: float) -> list[float]:
+    return [_advance(key, ch) * size for key, run in split_runs(text) for ch in run]
+
+
 def measure(text: str, size: float) -> float:
-    return sum(font(key).text_length(run, fontsize=size) for key, run in split_runs(text))
+    return sum(_char_widths(text, size))
 
 
 @dataclass
@@ -127,13 +139,22 @@ def _wrap(text: str, width, size: float) -> list[str]:
                 lines.append(current)
                 current = ""
             # A single word wider than the box is broken between characters.
-            while word and measure(word, size) > width_of(len(lines)):
-                limit = width_of(len(lines))
-                cut = len(word)
-                while cut > 1 and measure(word[:cut], size) > limit:
-                    cut -= 1
-                lines.append(word[:cut])
-                word = word[cut:]
+            # The widths are added up once: measuring every prefix again makes
+            # a long word without spaces take minutes.
+            if word and measure(word, size) > width_of(len(lines)):
+                widths = _char_widths(word, size)
+                start = 0
+                while True:
+                    limit = width_of(len(lines))
+                    end, used = start, 0.0
+                    while end < len(word) and (end == start or used + widths[end] <= limit):
+                        used += widths[end]
+                        end += 1
+                    if end == len(word):
+                        break                 # the rest fits on a line
+                    lines.append(word[start:end])
+                    start = end
+                word = word[start:]
             current = word
         lines.append(current)
     while lines and not lines[-1]:

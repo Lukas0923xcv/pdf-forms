@@ -56,3 +56,10 @@ def test_layout_hints_are_dropped_when_a_detected_box_moves():
     assert same.rules == detected.rules and same.valign == "top" and same.source == "detected"
     moved = merge_client_fields([detected], [{**detected.to_dict(), "bbox": [0.1, 0.52, 0.9, 0.62]}], page_count=1)[0]
     assert moved.rules is None
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+def test_positions_that_are_not_numbers_are_refused(bad):
+    drawn = {"id": "n1", "page": 0, "type": "text", "label": "Neu", "bbox": [0.1, 0.1, bad, 0.2]}
+    with pytest.raises(errors.AppError):
+        merge_client_fields([], [drawn], page_count=1)

@@ -299,7 +299,17 @@ $DOMAIN {
 EOF
     quiet caddy validate --adapter caddyfile --config "$CADDYFILE" || die "Caddy lehnt $CADDYFILE ab."
     systemctl enable --quiet caddy
-    systemctl restart caddy
+    if ! systemctl restart caddy; then
+        journalctl -u caddy -n 15 --no-pager >&2 || true
+        say ""
+        say "Caddy startet nicht. Die letzten Zeilen seines Protokolls stehen oben."
+        say "Steht dort «status=226/NAMESPACE», fehlt dem LXC-Container die Option «Nesting»."
+        say "Die Anwendung läuft, lauscht aber nur auf 127.0.0.1:$PORT und ist von aussen nicht erreichbar."
+        say ""
+        say "  Nach der Korrektur:  bash deploy/install.sh --domain $DOMAIN"
+        say "  Ohne Caddy weiter:   pdf-forms configure --host 0.0.0.0 --https no --trusted-proxy '' && systemctl restart pdf-forms"
+        exit 1
+    fi
 fi
 
 # --- Prüfen ---------------------------------------------------------------

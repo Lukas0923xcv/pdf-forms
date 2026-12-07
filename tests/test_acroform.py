@@ -378,3 +378,75 @@ def test_dynamic_xfa_form_without_fields_is_rejected(tmp_path):
     with pytest.raises(errors.AppError) as info:
         analyze_file(path)
     assert info.value.code == "xfa_only"
+
+
+# ------------------------------------------- checkboxes that share one name
+
+def exclusive_checkboxes(path, options, value=None):
+    """One field «Kurszeit» with a checkbox widget per (label, on-state)."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=400, height=200)
+    parent = doc.get_new_xref()
+    kids = []
+    for i, (label, state) in enumerate(options):
+        x = 40 + 110 * i
+        page.insert_text((x + 18, 60), label, fontsize=10)
+        kid, on, off = doc.get_new_xref(), doc.get_new_xref(), doc.get_new_xref()
+        for xref, content in ((on, b"0 0 m 12 12 l 0 12 m 12 0 l S"), (off, b"")):
+            doc.update_object(xref, "<</Type/XObject/Subtype/Form/BBox[0 0 12 12]>>")
+            doc.update_stream(xref, content)
+        shown = state if state == value else "Off"
+        doc.update_object(kid, f"<</Type/Annot/Subtype/Widget/Parent {parent} 0 R/Rect[{x} 138 {x + 12} 150]/F 4"
+                               f"/P {page.xref} 0 R/AS/{shown}/AP<</N<</{state} {on} 0 R/Off {off} 0 R>>>>>>")
+        kids.append(kid)
+    refs = " ".join(f"{kid} 0 R" for kid in kids)
+    doc.update_object(parent, f"<</FT/Btn/T(Kurszeit)/Kids[{refs}]/V/{value or 'Off'}>>")
+    doc.xref_set_key(page.xref, "Annots", f"[{refs}]")
+    doc.xref_set_key(doc.pdf_catalog(), "AcroForm", f"<</Fields[{parent} 0 R]>>")
+    doc.save(path)
+    doc.close()
+
+
+def checkbox_states(path):
+    """The value of the field and the state each of its widgets shows."""
+    with pymupdf.open(path) as doc:
+        widgets = list(doc[0].widgets())
+        parent = int(doc.xref_get_key(widgets[0].xref, "Parent")[1].split()[0])
+        return doc.xref_get_key(parent, "V")[1], [doc.xref_get_key(w.xref, "AS")[1] for w in widgets]
+
+
+def tick(src, out, analysis, label=None):
+    raw = {f.id: f.label == label for f in analysis.fields}
+    fill.fill_pdf(src, out, analysis.fields, fill.prepare(analysis.fields, raw), flatten=False)
+    return checkbox_states(out)
+
+
+def test_checkboxes_with_one_name_and_different_states_are_one_choice(tmp_path):
+    src, out = tmp_path / "choice.pdf", tmp_path / "out.pdf"
+    exclusive_checkboxes(src, [("Vormittag", "A"), ("Nachmittag", "B")], value="B")
+    analysis = analyze_file(src)
+    assert [(f.type, f.label, f.group, f.on_state) for f in analysis.fields] == [
+        ("radio", "Vormittag", "Kurszeit", "A"), ("radio", "Nachmittag", "Kurszeit", "B")]
+    assert [analysis.initial.get(f.id, False) for f in analysis.fields] == [False, True]
+    assert tick(src, out, analysis, "Vormittag") == ("/A", ["/A", "/Off"])
+    assert tick(src, out, analysis, "Nachmittag") == ("/B", ["/Off", "/B"])
+    assert tick(src, out, analysis) == ("/Off", ["/Off", "/Off"])
+
+
+def test_repeated_state_in_a_choice_is_a_copy_of_the_same_option(tmp_path):
+    src, out = tmp_path / "choice.pdf", tmp_path / "out.pdf"
+    exclusive_checkboxes(src, [("Vormittag", "A"), ("Nachmittag", "B"), ("Vormittag (Kopie)", "A")])
+    analysis = analyze_file(src)
+    assert [(f.type, f.label, len(f.mirrors)) for f in analysis.fields] == [
+        ("radio", "Vormittag", 1), ("radio", "Nachmittag", 0)]
+    assert tick(src, out, analysis, "Vormittag") == ("/A", ["/A", "/Off", "/A"])
+    assert tick(src, out, analysis, "Nachmittag") == ("/B", ["/Off", "/B", "/Off"])
+
+
+def test_checkboxes_with_one_name_and_one_state_stay_one_checkbox(tmp_path):
+    src, out = tmp_path / "copies.pdf", tmp_path / "out.pdf"
+    exclusive_checkboxes(src, [("Links", "Yes"), ("Rechts", "Yes")])
+    analysis = analyze_file(src)
+    assert [(f.type, f.label, len(f.mirrors)) for f in analysis.fields] == [("checkbox", "Links", 1)]
+    assert tick(src, out, analysis, "Links") == ("/Yes", ["/Yes", "/Yes"])
+    assert tick(src, out, analysis) == ("/Off", ["/Off", "/Off"])

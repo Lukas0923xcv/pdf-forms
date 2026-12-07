@@ -91,10 +91,13 @@ def _is_fillable(w) -> bool:
     return True
 
 
-def read_page(page: pymupdf.Page, phrases: list[Phrase], initial: dict | None = None) -> list[Field]:
+def read_page(page: pymupdf.Page, phrases: list[Phrase], initial: dict | None = None,
+              hints: dict | None = None) -> list[Field]:
     """The fillable widgets of one page as fields, labelled from the tooltip,
     the text next to the widget, or the field name. The values the PDF
-    already holds are stored in `initial` by field id."""
+    already holds are stored in `initial` by field id. `hints` receives, for
+    every checkbox, its tooltip and the text next to it: whether checkboxes
+    are the options of one choice is only known once all pages are read."""
     doc = page.parent
     if initial is None:
         initial = {}
@@ -149,6 +152,8 @@ def read_page(page: pymupdf.Page, phrases: list[Phrase], initial: dict | None = 
                 # The tooltip of a radio group describes the group, not the option.
                 f.label = nearby or f.on_state
                 f.group = tooltip
+            elif hints is not None:
+                hints[f.id] = (tooltip, nearby)
             if _is_on(doc, w):
                 initial[f.id] = True
         elif ft in (pymupdf.PDF_WIDGET_TYPE_COMBOBOX, pymupdf.PDF_WIDGET_TYPE_LISTBOX):
@@ -184,37 +189,41 @@ def read_page(page: pymupdf.Page, phrases: list[Phrase], initial: dict | None = 
     return fields
 
 
-def merge_document_fields(fields: list[Field]) -> list[Field]:
+def merge_document_fields(fields: list[Field], hints: dict | None = None) -> list[Field]:
     """Combine widgets that belong to the same field.
 
     A text field can have several widgets (the same name printed on two
     pages). It is shown once and written everywhere. Checkboxes that share a
-    name but have different on-states behave like radio buttons.
+    name but have different on-states are the options of one choice, like
+    radio buttons: one option per on-state, and widgets with the same
+    on-state are copies of that option. `hints` is what read_page() collected.
     """
     by_name: dict[str, list[Field]] = {}
     for f in fields:
         by_name.setdefault(f.name, []).append(f)
+    # Decided before any field changes its type below.
+    choices = {name for name, group in by_name.items()
+               if all(g.type == "checkbox" for g in group) and len({g.on_state for g in group}) > 1}
     result: list[Field] = []
+    shown: dict[tuple, Field] = {}
     for f in fields:
-        group = by_name[f.name]
-        if f.type == "radio":
+        if f.type in ("radio", "signature"):
             result.append(f)
             continue
-        if f.type == "checkbox" and len(group) > 1 and all(g.type == "checkbox" for g in group):
-            states = {g.on_state for g in group}
-            if len(states) == len(group):
-                # Exclusive checkboxes: one option per widget.
-                f.type = "radio"
-                f.group = labels.pretty_field_name(f.name)
-                result.append(f)
-                continue
-        if group[0] is f:
-            result.append(f)
-        elif f.type != "signature":
-            group[0].mirrors.append([f.page, f.xref])
-            group[0].required = group[0].required or f.required
-        else:
-            result.append(f)
+        key = (f.name, f.on_state) if f.name in choices else (f.name, None)
+        first = shown.get(key)
+        if first is not None:
+            first.mirrors.append([f.page, f.xref])
+            first.required = first.required or f.required
+            continue
+        shown[key] = f
+        if f.name in choices:
+            tooltip, nearby = (hints or {}).get(f.id, ("", f.label))
+            f.type = "radio"
+            # As with radio buttons, the tooltip describes the whole choice.
+            f.label = nearby or f.on_state
+            f.group = tooltip or labels.pretty_field_name(f.name)
+        result.append(f)
     return result
 
 

@@ -190,7 +190,12 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             token = session.get("csrf")
             sent = request.headers.get("X-CSRF-Token", "")
-            if not token or not secrets.compare_digest(token, sent):
+            # Compared as bytes: compare_digest() refuses text outside ASCII.
+            if not token or not secrets.compare_digest(token.encode(), sent.encode()):
+                # No session at all means the cookie has expired. Saying so
+                # takes the page to the login instead of showing an error.
+                if not session and path not in _OPEN_PATHS:
+                    raise errors.unauthenticated()
                 raise errors.bad_csrf()
         if path in _OPEN_PATHS:
             return None
@@ -325,9 +330,9 @@ def create_app(config: Config, *, sweeper: bool = True) -> Flask:
                     doc = pdfdoc.open_checked(entry.original)
                     try:
                         page = doc[number]
-                        longest = max(page.rect.width, page.rect.height) / 72
-                        dpi = int(min(PREVIEW_DPI, PREVIEW_MAX_PIXELS / max(longest, 0.01)))
-                        cached.write_bytes(pdfdoc.render_png(page, max(dpi, 20)))
+                        longest = max(page.rect.width, page.rect.height, 1.0)
+                        scale = min(PREVIEW_DPI / 72, PREVIEW_MAX_PIXELS / longest)
+                        cached.write_bytes(pdfdoc.render_png(page, scale))
                         page = None
                     finally:
                         doc.close()

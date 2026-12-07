@@ -167,3 +167,19 @@ def test_other_font_under_the_name_helv_is_not_used():
     writer.commit()
     spans = [s for b in page.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]]
     assert [(s["text"], "Nimbus" in s["font"]) for s in spans] == [("Zürich", True)]
+
+
+def test_long_word_without_spaces_is_broken_in_linear_time():
+    import time
+
+    box = pymupdf.Rect(0, 0, 500, 700)
+    word = "Donaudampfschifffahrtsgesellschaftskapitän" * 12
+    lines = overlay.layout_multiline(word, box)
+    assert "".join(line.text for line in lines) == word
+    for line in lines:
+        assert overlay.measure(line.text, line.size) <= box.width - 2 * overlay.PAD_X + 0.01
+    # 20'000 characters are the limit of a field. Before the fix 800 took 11 seconds.
+    started = time.perf_counter()
+    with pytest.raises(overlay.TextError):
+        overlay.layout_multiline("x" * 20_000, pymupdf.Rect(0, 0, 200, 60))
+    assert time.perf_counter() - started < 5

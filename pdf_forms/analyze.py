@@ -127,6 +127,7 @@ def analyze(doc: pymupdf.Document, progress: Callable[[int, int], None] | None =
     with pdfdoc.PDF_LOCK:
         pages = pdfdoc.page_infos(doc)
     initial: dict = {}
+    hints: dict = {}
     acro: list[Field] = []
     other: list[Field] = []
     total = len(pages)
@@ -138,7 +139,7 @@ def analyze(doc: pymupdf.Document, progress: Callable[[int, int], None] | None =
             flat = None
             if kind == ACROFORM:
                 phrases, _ = layout.page_text(page)
-                acro.extend(acroform.read_page(page, phrases, initial))
+                acro.extend(acroform.read_page(page, phrases, initial, hints))
             elif kind == FLAT:
                 phrases, _ = layout.page_text(page)
                 flat = (phrases, *raster.render_gray(page), page.rect.width, page.rect.height)
@@ -157,6 +158,6 @@ def analyze(doc: pymupdf.Document, progress: Callable[[int, int], None] | None =
         can_draw = pdfdoc.may_modify(doc)
     if not acro and not can_draw:
         raise errors.restricted_pdf()
-    fields = reading_order(acroform.merge_document_fields(acro) + other)
+    fields = reading_order(acroform.merge_document_fields(acro, hints) + other)
     ids = {f.id for f in fields}
     return Analysis(pages, fields, {k: v for k, v in initial.items() if k in ids}, can_draw)

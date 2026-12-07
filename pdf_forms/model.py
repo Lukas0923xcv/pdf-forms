@@ -6,6 +6,7 @@ x and y run from 0 to 1 with the origin in the top left corner.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import asdict, dataclass, field
 
@@ -76,6 +77,8 @@ def _clean_bbox(value) -> list[float]:
         x0, y0, x1, y1 = (float(v) for v in value)
     except (TypeError, ValueError):
         raise errors.invalid_request("Ein Feld hat keine gültige Position.") from None
+    if not all(math.isfinite(v) for v in (x0, y0, x1, y1)):
+        raise errors.invalid_request("Ein Feld hat keine gültige Position.")
     x0, x1 = sorted((min(max(x0, 0.0), 1.0), min(max(x1, 0.0), 1.0)))
     y0, y1 = sorted((min(max(y0, 0.0), 1.0), min(max(y1, 0.0), 1.0)))
     if x1 - x0 < 0.002 or y1 - y0 < 0.002:

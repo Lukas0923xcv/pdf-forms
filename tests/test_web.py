@@ -164,7 +164,7 @@ def test_upload_fill_and_download(browser):
     f = ids(doc)
     assert doc["initial"] == {f["Ort"]: "Bern", f["Eintritt"]: "2020-02-01"}
 
-    preview = browser.get(f"/api/documents/{doc['id']}/pages/1")
+    preview = browser.get(f"/api/documents/{doc['id']}/pages/0")
     assert preview.status_code == 200 and preview.mimetype == "image/png"
     assert preview.data.startswith(b"\x89PNG") and preview.headers["Cache-Control"] == "no-store"
     assert browser.get(f"/api/documents/{doc['id']}/pages/2").status_code == 404
@@ -306,3 +306,43 @@ def test_work_directory_is_emptied_on_start(tmp_path):
     (work / "keep.txt").write_text("not ours")
     create_app(Config(password_hash="x", secret_key="k", work_dir=str(work)), sweeper=False)
     assert not stale.exists() and (work / "keep.txt").exists()
+
+
+# ------------------------------------------------- findings from the review
+
+def test_preview_of_a_huge_page_stays_small(browser):
+    src = pymupdf.open()
+    src.new_page(width=14_400, height=200).insert_text((100, 100), "Sehr breite Seite")
+    doc = browser.document(src.tobytes())
+    response = browser.get(f"/api/documents/{doc['id']}/pages/0")
+    assert response.status_code == 200
+    pix = pymupdf.Pixmap(response.data)
+    assert 2000 < pix.width <= 2600
+
+
+def test_positions_that_are_not_numbers_are_refused(browser):
+    doc = browser.document()
+    body = ('{"fields": [{"id": "m1", "page": 0, "type": "text", "label": "Neu", '
+            '"bbox": [0.1, 0.1, NaN, 0.2]}]}')
+    response = browser.put(f"/api/documents/{doc['id']}/fields", data=body, content_type="application/json")
+    assert response.status_code == 400
+
+
+def test_request_without_a_session_cookie_asks_for_a_login(app):
+    response = app.test_client().post("/api/documents/abc/fill", json={"values": {}})
+    assert response.status_code == 401 and response.get_json()["error"]["code"] == "unauthenticated"
+
+
+def test_csrf_token_outside_ascii_is_refused_not_a_crash(browser):
+    response = browser.client.post("/api/logout", json={}, headers={"X-CSRF-Token": "schlüssel"})
+    assert response.status_code == 403 and response.get_json()["error"]["code"] == "bad_csrf"
+
+
+def test_asking_for_the_session_keeps_it_alive(browser, store):
+    doc = browser.document()
+    store.idle_seconds = 0.5
+    for _ in range(4):
+        time.sleep(0.2)
+        assert browser.get("/api/session").get_json()["authenticated"]
+    store.sweep()
+    assert browser.get(f"/api/documents/{doc['id']}").status_code == 200
